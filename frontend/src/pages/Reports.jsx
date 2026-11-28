@@ -110,6 +110,7 @@ function denomTheme(value) {
 }
 
 function DenomPill({ value }) {
+  if (value == null) return <span className="text-slate-300 font-bold">—</span>
   return (
     <span className={`inline-flex items-center justify-center min-w-[46px] px-2 py-0.5 rounded-lg text-xs font-extrabold border tabular-nums ${denomTheme(value).pill}`}>
       ${Number(value).toFixed(0)}
@@ -263,11 +264,14 @@ export default function Reports() {
   const tiers = useMemo(() => {
     const map = {}
     for (const g of data?.byGame || []) {
-      const v = g.ticketValue ?? 0
-      if (!map[v]) map[v] = { ticketValue: v, units: 0, amount: 0, games: [] }
-      map[v].units  += g.units
-      map[v].amount += g.amount
-      map[v].games.push(g)
+      // A backend that predates ticketValue (e.g. mid-deploy) gets one row per
+      // game rather than every game lumped into a bogus $0 tier.
+      const v = g.ticketValue ?? null
+      const key = v != null ? `p:${v}` : `g:${g.gameName}`
+      if (!map[key]) map[key] = { key, ticketValue: v, units: 0, amount: 0, games: [] }
+      map[key].units  += g.units
+      map[key].amount += g.amount
+      map[key].games.push(g)
     }
     return Object.values(map)
       .map((t) => ({ ...t, games: t.games.sort((a, b) => b.amount - a.amount) }))
@@ -702,12 +706,12 @@ export default function Reports() {
                       const share = pct(t.amount, s.instantSale)
                       const theme = denomTheme(t.ticketValue)
                       const grouped = t.games.length > 1
-                      const isOpen = !!openTiers[t.ticketValue]
+                      const isOpen = !!openTiers[t.key]
                       return (
-                        <Fragment key={t.ticketValue}>
+                        <Fragment key={t.key}>
                           <tr
                             className={`border-b border-slate-100 transition-colors ${grouped ? 'cursor-pointer hover:bg-blue-50/40' : 'hover:bg-slate-50/60'}`}
-                            onClick={() => grouped && setOpenTiers((p) => ({ ...p, [t.ticketValue]: !p[t.ticketValue] }))}
+                            onClick={() => grouped && setOpenTiers((p) => ({ ...p, [t.key]: !p[t.key] }))}
                           >
                             <td className="px-3 py-2.5"><DenomPill value={t.ticketValue} /></td>
                             <td className="px-3 py-2.5">
@@ -735,7 +739,7 @@ export default function Reports() {
                           {grouped && isOpen && t.games.map((g) => {
                             const gShare = pct(g.amount, s.instantSale)
                             return (
-                              <tr key={`${t.ticketValue}-${g.gameName}`} className="bg-slate-50/70 border-b border-slate-100">
+                              <tr key={`${t.key}-${g.gameName}`} className="bg-slate-50/70 border-b border-slate-100">
                                 <td />
                                 <td className="pl-8 pr-3 py-2 text-xs font-semibold text-slate-600">└ {g.gameName}</td>
                                 <td className={`${td} py-2 text-slate-500`}>{g.units.toLocaleString()}</td>
@@ -794,15 +798,15 @@ export default function Reports() {
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Mix by denomination</p>
                     <div className="flex h-3 w-full rounded-full overflow-hidden bg-slate-100">
                       {tiers.map((t) => (
-                        <div key={t.ticketValue} className={denomTheme(t.ticketValue).bar} style={{ width: `${pct(t.amount, s.instantSale)}%` }} title={`$${t.ticketValue}: ${pct(t.amount, s.instantSale).toFixed(1)}%`} />
+                        <div key={t.key} className={denomTheme(t.ticketValue).bar} style={{ width: `${pct(t.amount, s.instantSale)}%` }} title={`$${t.ticketValue}: ${pct(t.amount, s.instantSale).toFixed(1)}%`} />
                       ))}
                     </div>
                     <ul className="mt-3 space-y-1.5">
                       {tiers.map((t) => (
-                        <li key={t.ticketValue} className="flex items-center justify-between text-xs">
+                        <li key={t.key} className="flex items-center justify-between text-xs">
                           <span className="flex items-center gap-2 font-semibold text-slate-600">
                             <span className={`w-2.5 h-2.5 rounded-sm ${denomTheme(t.ticketValue).bar}`} />
-                            ${Number(t.ticketValue).toFixed(0)} tickets
+                            {t.ticketValue != null ? `$${Number(t.ticketValue).toFixed(0)} tickets` : t.games[0].gameName}
                           </span>
                           <span className="font-extrabold text-slate-900 tabular-nums">{fmt(t.amount)}</span>
                         </li>
