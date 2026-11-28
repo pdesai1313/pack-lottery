@@ -35,6 +35,7 @@ function templateLine(pub, type) {
     costPerUnit: pub[`${type}Cost`],
     salePrice: pub[`${type}Price`],
     returnCount: null,
+    missingCount: 0,
     posUnitsSold: null,
   }
 }
@@ -166,9 +167,9 @@ const lineSchema = z.object({
   costPerUnit: money,
   salePrice: money,
   returnCount: units.nullable(),
-  posUnitsSold: units.nullable(),
-}).refine((l) => l.returnCount == null || l.returnCount <= l.unitsReceived, { message: 'Returns cannot exceed units received' })
-  .refine((l) => l.posUnitsSold == null || l.posUnitsSold <= l.unitsReceived, { message: 'POS sold cannot exceed units received' })
+  missingCount: units.nullable().optional(),
+  posUnitsSold: units.nullable().optional(), // legacy; ignored on write
+}).refine((l) => (l.returnCount ?? 0) + (l.missingCount ?? 0) <= l.unitsReceived, { message: 'Returns plus missing cannot exceed units received' })
 
 router.put('/days/:date', verifyAccessToken, async (req, res) => {
   const date = DATE.safeParse(req.params.date)
@@ -193,7 +194,7 @@ router.put('/days/:date', verifyAccessToken, async (req, res) => {
       const prior = await tx.newsLine.findUnique({ where: { dayId_publicationId: { dayId: d.id, publicationId: l.publicationId } } })
       const data = {
         unitsReceived: l.unitsReceived, costPerUnit: l.costPerUnit, salePrice: l.salePrice,
-        returnCount: l.returnCount, posUnitsSold: l.posUnitsSold,
+        returnCount: l.returnCount, missingCount: l.missingCount ?? 0,
       }
       if (prior) {
         // A blank snapshot (distributor set after the line was first saved)

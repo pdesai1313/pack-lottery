@@ -1,46 +1,47 @@
 // Newspaper consignment accounting — the single source of every derived
 // figure on the Newspapers page (sheet table, KPI cards, return slip).
 //
+//   Units Sold            = Received − Returns − Missing      (automatic)
 //   Delivery Cost         = Units Received × Cost/Unit
 //   Refund Credit         = (Return Count + Missing) × Cost/Unit
 //   Net Distributor Owed  = Delivery Cost − Refund Credit
 //   Total Sale            = Units Sold × Sale Price
 //   Net Profit            = Total Sale − Net Distributor Owed
 //
-// EASY mode:  Units Sold = Received − Returns; Missing = 0.
-// AUDIT mode: Units Sold = POS sold; Missing = Received − Returns − POS sold.
-//             Missing copies are credited like returns (business rule agreed
-//             2026-11-28). A negative remainder means more copies were counted
-//             than delivered — flagged as an over-count, credited as zero.
+// Missing is entered by the clerk — copies delivered short, lost or damaged —
+// and credited like returns (business rules agreed 2026-11-28). Net effect:
+// profit = sold × (price − cost).
 //
-// A line is PENDING until its end-of-day figures are in (returns, plus POS
-// sold in AUDIT). Pending lines carry delivery cost only; sale, credit and
-// profit stay null so a morning sheet never reads as a sell-out.
+// A line is PENDING until its end-of-day return count is in. Pending lines
+// carry delivery cost only; sale, credit and profit stay null so a morning
+// sheet never reads as a sell-out.
 
 const r2 = (n) => Math.round(n * 100) / 100
+
+// Lines saved under the retired POS-audit mode have no missingCount; derive it
+// from their POS figure so old sheets keep their numbers.
+export function missingOf(line, mode) {
+  if (line.missingCount != null) return line.missingCount
+  if (mode === 'AUDIT' && line.returnCount != null && line.posUnitsSold != null) {
+    return Math.max(0, (line.unitsReceived || 0) - line.returnCount - line.posUnitsSold)
+  }
+  return 0
+}
 
 export function computeLine(line, mode) {
   const received = line.unitsReceived || 0
   const cost = line.costPerUnit || 0
   const price = line.salePrice || 0
   const deliveryCost = r2(received * cost)
-  const audit = mode === 'AUDIT'
-  const pending = line.returnCount == null || (audit && line.posUnitsSold == null)
+  const missing = missingOf(line, mode)
 
-  if (pending) {
-    return { received, deliveryCost, pending: true, returns: line.returnCount, sold: null, missing: null, overCount: false, refund: null, netPayable: null, totalSale: null, profit: null }
+  if (line.returnCount == null) {
+    return { received, deliveryCost, pending: true, returns: null, sold: null, missing, overCount: false, refund: null, netPayable: null, totalSale: null, profit: null }
   }
 
   const returns = line.returnCount
-  let sold, missing = 0, overCount = false
-  if (audit) {
-    sold = line.posUnitsSold
-    const remainder = received - returns - sold
-    overCount = remainder < 0
-    missing = Math.max(remainder, 0)
-  } else {
-    sold = received - returns
-  }
+  const overCount = returns + missing > received
+  const sold = Math.max(0, received - returns - missing)
   const refund = r2((returns + missing) * cost)
   const netPayable = r2(deliveryCost - refund)
   const totalSale = r2(sold * price)

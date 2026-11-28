@@ -5,7 +5,7 @@ import {
   getNewsDay, saveNewsDay, getNewsRange, getPublications,
   createPublication, updatePublication, addStarterPublications,
 } from '../api/news'
-import { computeLine, summarize, returnSlip } from '../lib/news'
+import { computeLine, summarize, returnSlip, missingOf } from '../lib/news'
 
 // ── Formatting & dates ────────────────────────────────────────────────────────
 
@@ -44,14 +44,14 @@ function prettyDate(date) {
 const DAY_TYPE_LABEL = { weekday: 'Weekday', sat: 'Saturday', sun: 'Sunday' }
 
 const toPayload = (sheet) => ({
-  mode: sheet.mode,
+  mode: 'EASY',
   lines: sheet.lines.map((l) => ({
     publicationId: l.publicationId,
     unitsReceived: l.unitsReceived,
     costPerUnit: l.costPerUnit,
     salePrice: l.salePrice,
     returnCount: l.returnCount,
-    posUnitsSold: l.posUnitsSold,
+    missingCount: l.missingCount ?? 0,
   })),
 })
 
@@ -309,7 +309,6 @@ function ScheduleEditor({ onClose }) {
 
 function ReturnSlip({ date, sheet }) {
   const groups = returnSlip(sheet)
-  const audit = sheet.mode === 'AUDIT'
   return (
     <div className="hidden print:block text-black">
       {groups.map((g) => (
@@ -329,7 +328,7 @@ function ReturnSlip({ date, sheet }) {
               <tr className="border-b border-black text-left">
                 <th className="py-1.5">Masthead</th>
                 <th className="py-1.5 text-right">Returned</th>
-                {audit && <th className="py-1.5 text-right">Missing</th>}
+                <th className="py-1.5 text-right">Missing</th>
                 <th className="py-1.5 text-right">Cost / copy</th>
                 <th className="py-1.5 text-right">Expected credit</th>
               </tr>
@@ -339,7 +338,7 @@ function ReturnSlip({ date, sheet }) {
                 <tr key={r.title} className="border-b border-gray-300">
                   <td className="py-1.5 font-semibold">{r.title}</td>
                   <td className="py-1.5 text-right tabular-nums">{r.returns}</td>
-                  {audit && <td className="py-1.5 text-right tabular-nums">{r.missing}</td>}
+                  <td className="py-1.5 text-right tabular-nums">{r.missing}</td>
                   <td className="py-1.5 text-right tabular-nums">{fmt(r.cost)}</td>
                   <td className="py-1.5 text-right tabular-nums font-semibold">{fmt(r.credit)}</td>
                 </tr>
@@ -349,7 +348,7 @@ function ReturnSlip({ date, sheet }) {
               <tr className="border-t-2 border-black font-extrabold">
                 <td className="py-2">Total</td>
                 <td className="py-2 text-right tabular-nums">{g.returns}</td>
-                {audit && <td className="py-2 text-right tabular-nums">{g.missing}</td>}
+                <td className="py-2 text-right tabular-nums">{g.missing}</td>
                 <td />
                 <td className="py-2 text-right tabular-nums">{fmt(g.credit)}</td>
               </tr>
@@ -386,14 +385,17 @@ export default function Newspapers() {
   useEffect(() => {
     if (!dayData) return
     setSheet((cur) => {
-      const fresh = { date: dayData.date, mode: dayData.mode, saved: dayData.saved, lines: dayData.lines }
+      // Legacy POS-audit sheets get their missing copies made explicit so the
+      // next save keeps them under the single (EASY) mode.
+      const loaded = dayData.lines.map((l) => ({ ...l, missingCount: missingOf(l, dayData.mode) }))
+      const fresh = { date: dayData.date, mode: 'EASY', saved: dayData.saved, lines: loaded }
       if (!cur || cur.date !== dayData.date) return fresh
       // With no edit waiting or in flight, the server is the truth: this is
       // how an untouched pre-fill, or prices carried forward from a schedule
       // change, reach the open sheet.
       if (!pending.current && !inFlight.current) return fresh
       const have = new Set(cur.lines.map((l) => l.publicationId))
-      const added = dayData.lines.filter((l) => !have.has(l.publicationId))
+      const added = loaded.filter((l) => !have.has(l.publicationId))
       const lines = cur.lines.map((l) => ({ ...l, publication: dayData.lines.find((d) => d.publicationId === l.publicationId)?.publication || l.publication }))
       return { ...cur, lines: [...lines, ...added] }
     })
@@ -443,11 +445,9 @@ export default function Newspapers() {
   }, [rangeDays, sheet, date])
   const t = summarize(kpiDays)
   const sheetTotals = sheet ? summarize([sheet]) : null
-  const anyAudit = kpiDays.some((d) => d.mode === 'AUDIT')
   const slipGroups = sheet ? returnSlip(sheet) : []
 
   const ready = sheet && sheet.date === date
-  const audit = ready && sheet.mode === 'AUDIT'
   const blankReturns = ready ? sheet.lines.filter((l) => l.returnCount == null).length : 0
 
   const th = 'px-3 py-3 text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap'
@@ -506,18 +506,6 @@ export default function Newspapers() {
                 : ready && sheet.saved ? 'Saved' : ''}
             </span>
           </div>
-          {ready && (
-            <div className="flex gap-0.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90 text-xs">
-              {[{ k: 'EASY', label: 'Easy mode' }, { k: 'AUDIT', label: 'POS audit' }].map((m) => (
-                <button key={m.k} onClick={() => update({ ...sheet, mode: m.k })}
-                  className={`px-3 py-1.5 rounded-lg transition-colors ${sheet.mode === m.k
-                    ? `${m.k === 'AUDIT' ? 'bg-indigo-600' : 'bg-blue-600'} text-white font-extrabold shadow-sm`
-                    : 'text-slate-700 font-bold hover:bg-white'}`}>
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* ── KPI period + cards ─────────────────────────────────────────── */}
@@ -546,7 +534,7 @@ export default function Newspapers() {
           </KpiCard>
 
           <KpiCard accent="bg-gradient-to-r from-violet-500 to-sky-500" label="Distributor Refund Credit"
-            badge={<Badge cls="bg-violet-100 text-violet-800">{t.returns.toLocaleString()} returned</Badge>}>
+            badge={<Badge cls="bg-violet-100 text-violet-800">{t.returns.toLocaleString()} returned{t.missing > 0 ? ` + ${t.missing} missing` : ''}</Badge>}>
             <p className="text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">{fmt(t.refund)}</p>
             <div className="grid grid-cols-2 gap-3 mt-auto">
               <Metric label="Delivery cost" value={fmt(t.deliveryCost)} />
@@ -581,9 +569,7 @@ export default function Newspapers() {
               <Metric label="Avg profit / paper" value={fmt(t.profitPerCopy)} />
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Missing shrinkage</p>
-                {!anyAudit ? (
-                  <p className="text-xs font-bold text-slate-400 mt-1">Not audited</p>
-                ) : t.missing > 0 ? (
+                {t.missing > 0 ? (
                   <p className="mt-0.5"><Badge cls="bg-amber-100 text-amber-800">{t.missing} missing · credited</Badge></p>
                 ) : (
                   <p className="mt-0.5"><Badge cls="bg-emerald-100 text-emerald-800">None missing</Badge></p>
@@ -602,7 +588,7 @@ export default function Newspapers() {
             )}
             {t.overCounts > 0 && (
               <span className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700">
-                <AlertTriangle size={12} /> {t.overCounts} over-count{t.overCounts !== 1 ? 's' : ''}: returns + POS sold exceed copies received
+                <AlertTriangle size={12} /> {t.overCounts} over-count{t.overCounts !== 1 ? 's' : ''}: returns + missing exceed copies received
               </span>
             )}
           </div>
@@ -623,7 +609,7 @@ export default function Newspapers() {
               <div>
                 <p className="text-sm font-extrabold text-slate-900">{prettyDate(date)}</p>
                 <p className="text-[11px] font-semibold text-slate-500">
-                  {audit ? 'Morning: confirm received · Evening: enter returns and POS units sold' : 'Morning: confirm received · Evening: enter returns'}
+                  Morning: confirm received · Evening: enter returns, plus any missing copies (short delivery, lost, damaged)
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -655,8 +641,7 @@ export default function Newspapers() {
                     <th className={`${th} text-right`}>Cost / unit</th>
                     <th className={`${th} text-right`}>Sale price</th>
                     <th className={`${th} text-center`}>Returns</th>
-                    {audit && <th className={`${th} text-center`}>POS sold</th>}
-                    {audit && <th className={`${th} text-center`}>Missing</th>}
+                    <th className={`${th} text-center`}>Missing</th>
                     <th className={`${th} text-right`}>Units sold</th>
                     <th className={`${th} text-right`}>Refund</th>
                     <th className={`${th} text-right`}>Total sale</th>
@@ -676,8 +661,8 @@ export default function Newspapers() {
                         <td className="px-3 py-2.5 text-center">
                           <Stepper value={l.unitsReceived} onChange={(v) => updateLine(l.publicationId, {
                             unitsReceived: v,
-                            returnCount: l.returnCount != null ? Math.min(l.returnCount, v) : null,
-                            posUnitsSold: l.posUnitsSold != null ? Math.min(l.posUnitsSold, v) : null,
+                            missingCount: Math.min(l.missingCount ?? 0, v),
+                            returnCount: l.returnCount != null ? Math.min(l.returnCount, v - Math.min(l.missingCount ?? 0, v)) : null,
                           })} />
                         </td>
                         <td className="px-3 py-2.5">
@@ -687,21 +672,12 @@ export default function Newspapers() {
                           <PriceCell value={l.salePrice} scheduleValue={l.publication[`${dayData.dayType}Price`]} onCommit={(v) => updateLine(l.publicationId, { salePrice: v })} />
                         </td>
                         <td className="px-3 py-2.5 text-center">
-                          <Stepper value={l.returnCount} nullable max={l.unitsReceived} tone="amber" onChange={(v) => updateLine(l.publicationId, { returnCount: v })} />
+                          <Stepper value={l.returnCount} nullable max={l.unitsReceived - (l.missingCount ?? 0)} tone="amber" onChange={(v) => updateLine(l.publicationId, { returnCount: v })} />
                         </td>
-                        {audit && (
-                          <td className="px-3 py-2.5 text-center">
-                            <Stepper value={l.posUnitsSold} nullable max={l.unitsReceived} onChange={(v) => updateLine(l.publicationId, { posUnitsSold: v })} />
-                          </td>
-                        )}
-                        {audit && (
-                          <td className="px-3 py-2.5 text-center">
-                            {c.pending ? <span className="text-slate-300 font-bold">—</span>
-                              : c.overCount ? <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-xs font-extrabold">Over-count</span>
-                              : c.missing > 0 ? <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-xs font-extrabold tabular-nums">{c.missing}</span>
-                              : <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-xs font-extrabold">0</span>}
-                          </td>
-                        )}
+                        <td className="px-3 py-2.5 text-center">
+                          <Stepper value={l.missingCount ?? 0} max={l.unitsReceived - (l.returnCount ?? 0)} tone="amber"
+                            onChange={(v) => updateLine(l.publicationId, { missingCount: v })} />
+                        </td>
                         <td className={`${td} text-sm font-extrabold`}>
                           {c.pending ? <span className="text-[11px] font-bold text-slate-400">pending</span>
                             : <span className="inline-flex min-w-[28px] justify-center px-2 py-0.5 rounded-md bg-violet-100 text-violet-900 text-xs">{c.sold}</span>}
@@ -719,8 +695,7 @@ export default function Newspapers() {
                     <td className="px-3 py-3 text-center text-sm font-extrabold tabular-nums">{sheetTotals.received}</td>
                     <td className="px-3 py-3 text-right text-[11px] font-bold text-slate-400 whitespace-nowrap" colSpan={2}>Delivery {fmt(sheetTotals.deliveryCost)}</td>
                     <td className="px-3 py-3 text-center text-sm font-extrabold tabular-nums">{sheetTotals.returns}</td>
-                    {audit && <td />}
-                    {audit && <td className="px-3 py-3 text-center text-sm font-extrabold tabular-nums text-amber-300">{sheetTotals.missing}</td>}
+                    <td className="px-3 py-3 text-center text-sm font-extrabold tabular-nums text-amber-300">{sheetTotals.missing}</td>
                     <td className={`${td} py-3 font-extrabold`}>{sheetTotals.sold}</td>
                     <td className={`${td} py-3 font-bold text-violet-300`}>{fmt(sheetTotals.refund)}</td>
                     <td className={`${td} py-3 font-extrabold`}>{fmt(sheetTotals.totalSale)}</td>

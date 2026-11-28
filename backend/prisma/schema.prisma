@@ -282,7 +282,7 @@ model NewsPublication {
   @@map("news_publications")
 }
 
-// One newspaper sheet per calendar day. mode: EASY | AUDIT.
+// One newspaper sheet per calendar day. mode: EASY (AUDIT is legacy only).
 model NewsDay {
   id          Int      @id @default(autoincrement())
   date        String   @unique
@@ -298,7 +298,7 @@ model NewsDay {
 
 // One publication on one day. Cost, price and distributor are snapshotted so
 // later schedule edits never rewrite history. returnCount stays null until the
-// end-of-day count; posUnitsSold is only used in AUDIT mode.
+// end-of-day count.
 model NewsLine {
   id            Int     @id @default(autoincrement())
   dayId         Int     @map("day_id")
@@ -308,6 +308,11 @@ model NewsLine {
   costPerUnit   Float   @map("cost_per_unit")
   salePrice     Float   @map("sale_price")
   returnCount   Int?    @map("return_count")
+  // Copies delivered short, lost or damaged — entered by the clerk, credited
+  // like returns. Null on lines saved before this field existed.
+  missingCount  Int?    @map("missing_count")
+  // Legacy POS-audit input (mode AUDIT, retired 2026-11-28). Kept so old
+  // sheets still derive their missing copies; no longer written.
   posUnitsSold  Int?    @map("pos_units_sold")
 
   day         NewsDay         @relation(fields: [dayId], references: [id], onDelete: Cascade)
