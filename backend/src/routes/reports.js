@@ -179,10 +179,13 @@ router.get('/', verifyAccessToken, async (req, res) => {
   const gameMap = {}
   for (const s of shifts) {
     for (const line of s.instantLines) {
+      // Keyed by name AND price so the page can group rows under their price
+      // tier; the same name at two prices stays two rows.
       const name = line.pack.gameName || 'Other'
-      if (!gameMap[name]) gameMap[name] = { gameName: name, units: 0, amount: 0 }
-      gameMap[name].units  += line.units
-      gameMap[name].amount += line.amount
+      const key  = `${name}|${line.pack.ticketValue}`
+      if (!gameMap[key]) gameMap[key] = { gameName: name, ticketValue: line.pack.ticketValue, units: 0, amount: 0 }
+      gameMap[key].units  += line.units
+      gameMap[key].amount += line.amount
     }
   }
   const byGame = Object.values(gameMap)
