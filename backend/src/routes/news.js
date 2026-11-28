@@ -86,20 +86,57 @@ router.post('/publications/starter', verifyAccessToken, async (req, res) => {
   res.status(201).json({ added: missing })
 })
 
+// Schedule price fields → the line field they pre-fill, per day type.
+const PRICE_FIELDS = {
+  weekdayCost: ['weekday', 'costPerUnit'], weekdayPrice: ['weekday', 'salePrice'],
+  satCost:     ['sat', 'costPerUnit'],     satPrice:     ['sat', 'salePrice'],
+  sunCost:     ['sun', 'costPerUnit'],     sunPrice:     ['sun', 'salePrice'],
+}
+
 router.put('/publications/:id', verifyAccessToken, async (req, res) => {
   const id = parseInt(req.params.id, 10)
   const result = pubSchema.partial().safeParse(req.body)
   if (!result.success) return res.status(400).json({ error: result.error.flatten() })
+  // The client's local "today": price changes apply from this date forward.
+  const fromDate = DATE.safeParse(req.body.fromDate).success ? req.body.fromDate : new Date().toISOString().slice(0, 10)
   const before = await prisma.newsPublication.findUnique({ where: { id } })
   if (!before) return res.status(404).json({ error: 'Publication not found' })
   if (result.data.name && result.data.name !== before.name) {
     const clash = await prisma.newsPublication.findUnique({ where: { name: result.data.name } })
     if (clash) return res.status(409).json({ error: `${result.data.name} is already on the schedule` })
   }
-  const pub = await prisma.newsPublication.update({ where: { id }, data: result.data })
+
+  // Cost/price changes carry forward to sheets already saved for today or
+  // later, on matching day types — but only lines still at the old schedule
+  // value. A price typed by hand for one day is left alone, and days before
+  // fromDate are never touched (agreed 2026-11-28).
+  const changes = Object.entries(PRICE_FIELDS)
+    .filter(([field]) => result.data[field] !== undefined && result.data[field] !== before[field])
+    .map(([field, [type, lineField]]) => ({ type, lineField, from: before[field], to: result.data[field] }))
+
+  const { pub, carried } = await prisma.$transaction(async (tx) => {
+    const pub = await tx.newsPublication.update({ where: { id }, data: result.data })
+    let carried = 0
+    if (changes.length) {
+      const lines = await tx.newsLine.findMany({
+        where: { publicationId: id, day: { date: { gte: fromDate } } },
+        include: { day: { select: { date: true } } },
+      })
+      for (const line of lines) {
+        const data = {}
+        for (const c of changes) {
+          if (dayType(line.day.date) === c.type && line[c.lineField] === c.from) data[c.lineField] = c.to
+        }
+        if (Object.keys(data).length) { await tx.newsLine.update({ where: { id: line.id }, data }); carried += 1 }
+      }
+    }
+    return { pub, carried }
+  })
+
   const what = result.data.active === false ? 'Deactivated' : result.data.active === true ? 'Reactivated' : 'Updated'
-  await audit(prisma, req.user.id, 'UPDATE', 'NEWS', id, `${what} publication ${pub.name}`)
-  res.json(pub)
+  const note = carried ? ` (price applied to ${carried} saved line${carried !== 1 ? 's' : ''} from ${fromDate})` : ''
+  await audit(prisma, req.user.id, 'UPDATE', 'NEWS', id, `${what} publication ${pub.name}${note}`)
+  res.json({ ...pub, carried })
 })
 
 // ── Daily sheet ──────────────────────────────────────────────────────────────

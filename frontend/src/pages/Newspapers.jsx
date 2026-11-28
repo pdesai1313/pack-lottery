@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Minus, Plus, Printer, CalendarDays, Settings2, X, AlertTriangle } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Minus, Plus, Printer, CalendarDays, Settings2, X, AlertTriangle, Pencil } from 'lucide-react'
 import {
   getNewsDay, saveNewsDay, getNewsRange, getPublications,
   createPublication, updatePublication, addStarterPublications,
@@ -81,14 +81,14 @@ function Stepper({ value, onChange, max, nullable = false, disabled, tone = 'blu
   )
 }
 
-function MoneyInput({ value, onCommit, className = 'w-20' }) {
+function MoneyInput({ value, onCommit, className = 'w-20', autoFocus = false }) {
   const [draft, setDraft] = useState(value ?? 0)
   useEffect(() => { setDraft(value ?? 0) }, [value])
   return (
     <div className={`relative ${className}`}>
       <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">$</span>
       <input
-        type="number" step="0.01" min={0}
+        type="number" step="0.01" min={0} autoFocus={autoFocus}
         className="w-full pl-5 pr-1.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-right tabular-nums text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -98,6 +98,36 @@ function MoneyInput({ value, onCommit, className = 'w-20' }) {
           setDraft(n)
         }}
       />
+    </div>
+  )
+}
+
+// Cost/price come from the standing schedule and rarely change, so the sheet
+// shows them read-only. ✎ overrides for this one day; an override is marked
+// and can be reset to the schedule value.
+function PriceCell({ value, scheduleValue, onCommit }) {
+  const [editing, setEditing] = useState(false)
+  const overridden = scheduleValue != null && value !== scheduleValue
+  if (editing) {
+    return (
+      <div className="flex justify-end" onBlur={() => setTimeout(() => setEditing(false), 0)}>
+        <MoneyInput value={value} onCommit={onCommit} autoFocus />
+      </div>
+    )
+  }
+  return (
+    <div className="flex items-center justify-end gap-1 group/price">
+      {overridden && (
+        <button onClick={() => onCommit(scheduleValue)} title={`This day only — schedule is ${fmt(scheduleValue)}. Click to reset.`}
+          className="px-1.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-extrabold hover:bg-amber-200">
+          day only ↺
+        </button>
+      )}
+      <span className={`text-xs font-bold tabular-nums ${overridden ? 'text-amber-800' : value ? 'text-slate-700' : 'text-slate-300'}`}>{fmt(value)}</span>
+      <button onClick={() => setEditing(true)} title="Change for this day only"
+        className="p-1 rounded-md text-slate-300 hover:text-blue-600 hover:bg-slate-100 group-hover/price:text-slate-500">
+        <Pencil size={11} strokeWidth={2.5} />
+      </button>
     </div>
   )
 }
@@ -141,12 +171,18 @@ const TEMPLATE_GROUPS = [
 function PubRow({ pub, distributors }) {
   const qc = useQueryClient()
   const [error, setError] = useState('')
+  const [note, setNote] = useState('')
   const mutation = useMutation({
     mutationFn: (data) => updatePublication(pub.id, data),
-    onSuccess: () => { setError(''); qc.invalidateQueries({ queryKey: ['news'] }) },
+    onSuccess: (res) => {
+      setError('')
+      setNote(res.carried ? `Price applied to ${res.carried} saved day${res.carried !== 1 ? 's' : ''} from today` : '')
+      qc.invalidateQueries({ queryKey: ['news'] })
+    },
     onError: (e) => setError(typeof e.response?.data?.error === 'string' ? e.response.data.error : 'Save failed'),
   })
   const save = (field, value) => { if (value !== pub[field]) mutation.mutate({ [field]: value }) }
+  const sunMatchesSat = pub.sunCost === pub.satCost && pub.sunPrice === pub.satPrice
 
   return (
     <tr className={`border-b border-slate-100 ${pub.active ? '' : 'opacity-50'}`}>
@@ -154,6 +190,7 @@ function PubRow({ pub, distributors }) {
         <input defaultValue={pub.name} onBlur={(e) => e.target.value.trim() && save('name', e.target.value.trim())}
           className="w-40 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:border-blue-600" />
         {error && <p className="text-[10px] font-semibold text-rose-600 mt-0.5">{error}</p>}
+        {note && <p className="text-[10px] font-semibold text-emerald-700 mt-0.5">{note}</p>}
       </td>
       <td className="px-2 py-2">
         <input defaultValue={pub.distributor} list="news-distributors" placeholder="Distributor…" onBlur={(e) => save('distributor', e.target.value.trim())}
@@ -168,6 +205,13 @@ function PubRow({ pub, distributors }) {
             <MoneyInput value={pub[`${g.key}Cost`]} onCommit={(v) => save(`${g.key}Cost`, v)} className="w-[70px]" />
             <MoneyInput value={pub[`${g.key}Price`]} onCommit={(v) => save(`${g.key}Price`, v)} className="w-[70px]" />
           </div>
+          {g.key === 'sun' && !sunMatchesSat && (
+            <button onClick={() => mutation.mutate({ sunCost: pub.satCost, sunPrice: pub.satPrice })}
+              className="mt-1 text-[10px] font-bold text-indigo-700 hover:text-indigo-900 hover:underline"
+              title="Copy Saturday's cost and price into Sunday">
+              Same price as Saturday
+            </button>
+          )}
         </td>
       ))}
       <td className="px-2 py-2 text-center">
@@ -195,8 +239,11 @@ function ScheduleEditor({ onClose }) {
   })
   const starter = useMutation({ mutationFn: addStarterPublications, onSuccess: refresh })
 
+  // Fields save on blur; blur the focused one first so closing with Esc never
+  // drops the edit in progress.
+  const close = () => { document.activeElement?.blur(); setTimeout(onClose, 0) }
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose()
+    const onKey = (e) => e.key === 'Escape' && close()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
@@ -212,7 +259,7 @@ function ScheduleEditor({ onClose }) {
             <p className="text-lg font-extrabold text-slate-900">Standing Draw Schedule</p>
             <p className="text-xs font-semibold text-slate-500">Defaults per publication. Each cell: units received · wholesale cost · cover price. Changes apply to days not yet saved.</p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><X size={18} /></button>
+          <button onClick={close} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><X size={18} /></button>
         </div>
         <datalist id="news-distributors">{distributors.map((d) => <option key={d} value={d} />)}</datalist>
         <div className="overflow-x-auto">
@@ -329,6 +376,8 @@ export default function Newspapers() {
   const [showSchedule, setShowSchedule] = useState(false)
   const timer = useRef(null)
   const pending = useRef(null)                  // { date, sheet } awaiting debounce
+  const inFlight = useRef(false)                // a save request is on the wire
+  const [editingPrice, setEditingPrice] = useState({}) // publicationId → true
 
   const { data: dayData, isLoading } = useQuery({ queryKey: ['news', 'day', date], queryFn: () => getNewsDay(date) })
 
@@ -339,8 +388,10 @@ export default function Newspapers() {
     setSheet((cur) => {
       const fresh = { date: dayData.date, mode: dayData.mode, saved: dayData.saved, lines: dayData.lines }
       if (!cur || cur.date !== dayData.date) return fresh
-      // An untouched pre-fill follows schedule edits wholesale.
-      if (!cur.saved && !pending.current) return fresh
+      // With no edit waiting or in flight, the server is the truth: this is
+      // how an untouched pre-fill, or prices carried forward from a schedule
+      // change, reach the open sheet.
+      if (!pending.current && !inFlight.current) return fresh
       const have = new Set(cur.lines.map((l) => l.publicationId))
       const added = dayData.lines.filter((l) => !have.has(l.publicationId))
       const lines = cur.lines.map((l) => ({ ...l, publication: dayData.lines.find((d) => d.publicationId === l.publicationId)?.publication || l.publication }))
@@ -350,7 +401,8 @@ export default function Newspapers() {
 
   const save = useMutation({
     mutationFn: ({ date: d, sheet: s }) => saveNewsDay(d, toPayload(s)),
-    onMutate: () => setSaveState((p) => ({ ...p, status: 'saving' })),
+    onMutate: () => { inFlight.current = true; setSaveState((p) => ({ ...p, status: 'saving' })) },
+    onSettled: () => { inFlight.current = false },
     onSuccess: (res, { date: d }) => {
       setSaveState({ status: 'saved', at: res.updatedAt, error: '' })
       setSheet((cur) => (cur && cur.date === d ? { ...cur, saved: true } : cur))
@@ -628,8 +680,12 @@ export default function Newspapers() {
                             posUnitsSold: l.posUnitsSold != null ? Math.min(l.posUnitsSold, v) : null,
                           })} />
                         </td>
-                        <td className="px-3 py-2.5"><div className="flex justify-end"><MoneyInput value={l.costPerUnit} onCommit={(v) => updateLine(l.publicationId, { costPerUnit: v })} /></div></td>
-                        <td className="px-3 py-2.5"><div className="flex justify-end"><MoneyInput value={l.salePrice} onCommit={(v) => updateLine(l.publicationId, { salePrice: v })} /></div></td>
+                        <td className="px-3 py-2.5">
+                          <PriceCell value={l.costPerUnit} scheduleValue={l.publication[`${dayData.dayType}Cost`]} onCommit={(v) => updateLine(l.publicationId, { costPerUnit: v })} />
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <PriceCell value={l.salePrice} scheduleValue={l.publication[`${dayData.dayType}Price`]} onCommit={(v) => updateLine(l.publicationId, { salePrice: v })} />
+                        </td>
                         <td className="px-3 py-2.5 text-center">
                           <Stepper value={l.returnCount} nullable max={l.unitsReceived} tone="amber" onChange={(v) => updateLine(l.publicationId, { returnCount: v })} />
                         </td>
