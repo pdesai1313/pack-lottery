@@ -55,7 +55,6 @@ export default function CommitShift() {
     onSuccess: (data) => {
       if (recon === null) setRecon({
         onlineSale:       data.onlineSale       ?? '',
-        atm:              data.atm              ?? '',
         onlineCash:       data.onlineCash       ?? '',
         instantCash:      data.instantCash      ?? '',
         actualCashOnHand: data.actualCashOnHand ?? '',
@@ -87,7 +86,6 @@ export default function CommitShift() {
 
   const reconFields = [
     { key: 'onlineSale',       label: 'Online Sale' },
-    { key: 'atm',              label: 'ATM' },
     { key: 'onlineCash',       label: 'Online Cash' },
     { key: 'instantCash',      label: 'Instant Cash' },
     { key: 'actualCashOnHand', label: 'Actual COH' },
@@ -95,7 +93,6 @@ export default function CommitShift() {
 
   const initRecon = recon ?? {
     onlineSale:       shift.onlineSale       ?? '',
-    atm:              shift.atm              ?? '',
     onlineCash:       shift.onlineCash       ?? '',
     instantCash:      shift.instantCash      ?? '',
     actualCashOnHand: shift.actualCashOnHand ?? '',
@@ -115,7 +112,9 @@ export default function CommitShift() {
   const packStates = shift.packStates || []
 
   const totalUnits = packStates.reduce((s, ps) => s + (ps.computedUnits || 0), 0)
-  const totalAmount = packStates.reduce((s, ps) => s + (ps.computedAmount || 0), 0)
+  const scannedAmount = packStates.reduce((s, ps) => s + (ps.computedAmount || 0), 0)
+  const bookTotal = (shift.bookSales || []).reduce((s, b) => s + b.amount, 0)
+  const totalAmount = scannedAmount + bookTotal
   const flaggedPacks = packStates.filter((ps) => (ps.flags || []).length > 0)
   const unresolvedErrors = packStates.filter((ps) => (ps.flags || []).some(isError) && !overrides[ps.id])
 
@@ -293,7 +292,7 @@ export default function CommitShift() {
             <tr>
               <td colSpan={4} className="px-3 py-2 text-xs font-semibold text-gray-600 text-right">TOTAL</td>
               <td className="px-3 py-2 text-xs font-bold text-right">{totalUnits}</td>
-              <td className="px-3 py-2 text-xs font-bold text-right">${totalAmount.toFixed(2)}</td>
+              <td className="px-3 py-2 text-xs font-bold text-right">${scannedAmount.toFixed(2)}</td>
               <td colSpan={2} />
             </tr>
           </tfoot>

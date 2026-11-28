@@ -68,9 +68,22 @@ router.get('/', verifyAccessToken, async (req, res) => {
 
   const shifts = applyDayDeltas(await prisma.shift.findMany({
     where: { date: { gte: from, lte: to }, status: 'CLOSED' },
-    include: { packSales: { include: { pack: true } } },
+    include: {
+      packSales: { include: { pack: true } },
+      bookSales: { include: { pack: true } },
+    },
     orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
   }))
+
+  // Outstanding sold books are per-shift instant sales (a whole book sold over
+  // the counter). Fold them in alongside PackSale so every total below —
+  // summary, by day, by shift, by game — includes them the same way.
+  for (const s of shifts) {
+    s.instantLines = [
+      ...s.packSales.map((sale) => ({ amount: sale.amount, units: sale.unitsSold, pack: sale.pack })),
+      ...s.bookSales.map((b) => ({ amount: b.amount, units: b.packSize, pack: b.pack })),
+    ]
+  }
 
   // ── Summary ──────────────────────────────────────────────────────────────
   let instantSale = 0, totalUnits = 0
@@ -78,9 +91,9 @@ router.get('/', verifyAccessToken, async (req, res) => {
   let reconCount = 0
 
   for (const s of shifts) {
-    for (const sale of s.packSales) {
-      instantSale += sale.amount
-      totalUnits  += sale.unitsSold
+    for (const line of s.instantLines) {
+      instantSale += line.amount
+      totalUnits  += line.units
     }
     if (s.onlineSale != null)       { onlineSale  += s.onlineSale;       reconCount++ }
     if (s.atm != null)               atm          += s.atm
@@ -103,8 +116,8 @@ router.get('/', verifyAccessToken, async (req, res) => {
       onlineSale: 0, atm: 0, onlineCash: 0, instantCash: 0, actualCOH: null, hasRecon: false,
     }
     const d = dayMap[s.date]
-    const shiftInstant = s.packSales.reduce((sum, sale) => sum + sale.amount, 0)
-    const shiftUnits   = s.packSales.reduce((sum, sale) => sum + sale.unitsSold, 0)
+    const shiftInstant = s.instantLines.reduce((sum, line) => sum + line.amount, 0)
+    const shiftUnits   = s.instantLines.reduce((sum, line) => sum + line.units, 0)
     const shiftOnline   = s.onlineSale     ?? null
     const shiftAtm      = s.atm            ?? null
     const shiftOCash    = s.onlineCash     ?? null
@@ -165,11 +178,11 @@ router.get('/', verifyAccessToken, async (req, res) => {
   // ── By game ───────────────────────────────────────────────────────────────
   const gameMap = {}
   for (const s of shifts) {
-    for (const sale of s.packSales) {
-      const name = sale.pack.gameName || 'Other'
+    for (const line of s.instantLines) {
+      const name = line.pack.gameName || 'Other'
       if (!gameMap[name]) gameMap[name] = { gameName: name, units: 0, amount: 0 }
-      gameMap[name].units  += sale.unitsSold
-      gameMap[name].amount += sale.amount
+      gameMap[name].units  += line.units
+      gameMap[name].amount += line.amount
     }
   }
   const byGame = Object.values(gameMap)

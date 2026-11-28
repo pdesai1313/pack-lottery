@@ -83,6 +83,7 @@ router.delete('/:id', verifyAccessToken, requireRole('ADMIN'), async (req, res) 
   await prisma.$transaction(async (tx) => {
     await tx.packState.deleteMany({ where: { packId: id } })
     await tx.packSale.deleteMany({ where: { packId: id } })
+    await tx.shiftBookSale.deleteMany({ where: { packId: id } })
     await tx.scannerState.deleteMany({ where: { packId: id } })
     await tx.pack.delete({ where: { id } })
   })

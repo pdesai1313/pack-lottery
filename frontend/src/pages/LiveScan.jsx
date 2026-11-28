@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation } from '../api/shifts'
+import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale } from '../api/shifts'
 import FlagBadge, { isError } from '../components/FlagBadge'
 import StatusPill from '../components/StatusPill'
 import { useAuth } from '../context/AuthContext'
@@ -104,11 +104,97 @@ function ReconField({ label, value, onChange, onBlur, isClosed, displayValue }) 
   )
 }
 
-function ReconciliationPanel({ shift, shiftId, isClosed, instantSale, onCommit, canCommit }) {
+// Whole books sold over the counter. Amount = book size × ticket price, added
+// to Instant Sale. The chosen pack only supplies game/price/size — its slot's
+// scan is untouched.
+function packLabel(p) {
+  return `${p.packId}${p.gameName ? ` · ${p.gameName}` : ''} · $${p.ticketValue} × ${p.packSize}`
+}
+
+function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
   const qc = useQueryClient()
+  const [adding, setAdding] = useState(false)
+  const [error, setError] = useState('')
+  const refresh = () => qc.invalidateQueries({ queryKey: ['shifts', shiftId, 'packstates'] })
+
+  const addMutation = useMutation({
+    mutationFn: (packId) => addBookSale(shiftId, packId),
+    onSuccess: () => { setAdding(false); setError(''); refresh() },
+    onError: (e) => setError(e.response?.data?.error || 'Could not add book'),
+  })
+  const removeMutation = useMutation({
+    mutationFn: (saleId) => removeBookSale(shiftId, saleId),
+    onSuccess: () => { setError(''); refresh() },
+    onError: (e) => setError(e.response?.data?.error || 'Could not remove book'),
+  })
+
+  if (isClosed && bookSales.length === 0) return null
+  const showPicker = !isClosed && (adding || bookSales.length === 0)
+
+  return (
+    <div className="pt-1">
+      <div className="flex items-center justify-between py-0.5">
+        <span className="text-xs text-gray-500">
+          Outstanding Sold Book {!isClosed && <span className="text-gray-300">(optional)</span>}
+        </span>
+        {!isClosed && bookSales.length > 0 && !adding && (
+          <button
+            className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 px-1.5 rounded border border-emerald-200 bg-emerald-50"
+            onClick={() => setAdding(true)}
+            title="Add another sold book"
+          >+</button>
+        )}
+      </div>
+
+      {bookSales.map((b) => (
+        <div key={b.id} className="flex items-center justify-between gap-2 py-0.5 pl-2">
+          <span className="text-[11px] text-gray-500 truncate" title={packLabel(b.pack)}>
+            {b.pack.packId}{b.pack.gameName ? ` · ${b.pack.gameName}` : ''} · ${b.ticketValue} × {b.packSize}
+          </span>
+          <span className="flex items-center gap-1 flex-shrink-0">
+            <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">{fmt(b.amount)}</span>
+            {!isClosed && (
+              <button
+                className="text-gray-300 hover:text-red-500 text-xs px-0.5"
+                onClick={() => removeMutation.mutate(b.id)}
+                disabled={removeMutation.isPending}
+                title="Remove this book"
+              >✕</button>
+            )}
+          </span>
+        </div>
+      ))}
+
+      {showPicker && (
+        <div className="flex items-center gap-1 pl-2 py-0.5">
+          <select
+            className="input py-0.5 text-xs flex-1 min-w-0"
+            value=""
+            disabled={addMutation.isPending}
+            onChange={(e) => e.target.value && addMutation.mutate(parseInt(e.target.value, 10))}
+          >
+            <option value="">Select pack…</option>
+            {packs.map((p) => (
+              <option key={p.id} value={p.id}>{packLabel(p)} = {fmt(p.packSize * p.ticketValue)}</option>
+            ))}
+          </select>
+          {adding && (
+            <button className="text-gray-400 hover:text-gray-600 text-xs px-1" onClick={() => setAdding(false)} title="Cancel">✕</button>
+          )}
+        </div>
+      )}
+
+      {error && <p className="text-red-500 text-[11px] pl-2">{error}</p>}
+    </div>
+  )
+}
+
+function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales, packs, onCommit, canCommit }) {
+  const qc = useQueryClient()
+  const bookTotal   = bookSales.reduce((s, b) => s + b.amount, 0)
+  const instantSale = scannedSale + bookTotal
   const [fields, setFields] = useState({
     onlineSale:       shift.onlineSale       ?? '',
-    atm:              shift.atm              ?? '',
     onlineCash:       shift.onlineCash       ?? '',
     instantCash:      shift.instantCash      ?? '',
     actualCashOnHand: shift.actualCashOnHand ?? '',
@@ -122,7 +208,6 @@ function ReconciliationPanel({ shift, shiftId, isClosed, instantSale, onCommit, 
   function handleBlur() {
     saveMutation.mutate({
       onlineSale:       toNum(fields.onlineSale),
-      atm:              toNum(fields.atm),
       onlineCash:       toNum(fields.onlineCash),
       instantCash:      toNum(fields.instantCash),
       actualCashOnHand: toNum(fields.actualCashOnHand),
@@ -131,14 +216,13 @@ function ReconciliationPanel({ shift, shiftId, isClosed, instantSale, onCommit, 
   function setField(name) { return (e) => setFields((p) => ({ ...p, [name]: e.target.value })) }
 
   const onlineSaleNum  = toNum(fields.onlineSale)  ?? 0
-  const atmNum         = toNum(fields.atm)          ?? 0
   const onlineCashNum  = toNum(fields.onlineCash)   ?? 0
   const instantCashNum = toNum(fields.instantCash)  ?? 0
   const actualCOHNum   = toNum(fields.actualCashOnHand)
 
   const totalSale    = onlineSaleNum + instantSale
   const totalCash    = onlineCashNum + instantCashNum
-  const expectedCOH  = totalSale - atmNum - totalCash
+  const expectedCOH  = totalSale - totalCash
   const overallTotal = actualCOHNum != null ? actualCOHNum - expectedCOH : null
 
   const overallIsGood   = overallTotal != null && Math.abs(overallTotal) < 0.01
@@ -178,6 +262,11 @@ function ReconciliationPanel({ shift, shiftId, isClosed, instantSale, onCommit, 
                 <span className="text-xs text-gray-500">Instant Sale</span>
                 <span className="font-mono text-xs font-bold text-emerald-700">{fmt(instantSale)}</span>
               </div>
+              {bookTotal > 0 && (
+                <div className="flex items-center justify-between pl-2 text-[11px] text-gray-400">
+                  <span>Scanned {fmt(scannedSale)} + Books {fmt(bookTotal)}</span>
+                </div>
+              )}
               <ReconField
                 label="Online Sale"
                 value={fields.onlineSale}
@@ -186,6 +275,7 @@ function ReconciliationPanel({ shift, shiftId, isClosed, instantSale, onCommit, 
                 isClosed={isClosed}
                 displayValue={fmt(toNum(fields.onlineSale))}
               />
+              <OutstandingBooks shiftId={shiftId} bookSales={bookSales} packs={packs} isClosed={isClosed} />
             </div>
           </div>
 
@@ -195,7 +285,6 @@ function ReconciliationPanel({ shift, shiftId, isClosed, instantSale, onCommit, 
           <div>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Cash</p>
             <div className="space-y-1">
-              <ReconField label="ATM" value={fields.atm} onChange={setField('atm')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.atm))} />
               <ReconField label="Online Cash" value={fields.onlineCash} onChange={setField('onlineCash')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.onlineCash))} />
               <ReconField label="Instant Cash" value={fields.instantCash} onChange={setField('instantCash')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.instantCash))} />
               <ReconField label="Actual COH" value={fields.actualCashOnHand} onChange={setField('actualCashOnHand')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.actualCashOnHand))} />
@@ -373,6 +462,9 @@ export default function LiveScan() {
   const scannedCount = packStates.filter((ps) => ps.endTicket != null).length
   const totalUnits = packStates.reduce((s, ps) => s + (ps.computedUnits || 0), 0)
   const totalAmount = packStates.reduce((s, ps) => s + (ps.computedAmount || 0), 0)
+  const bookSales   = shift.bookSales || []
+  const bookTotal   = bookSales.reduce((s, b) => s + b.amount, 0)
+  const packOptions = packStates.map((ps) => ps.pack)
   const errorCount = packStates.filter((ps) => (ps.flags || []).some(isError)).length
 
   const counts = {
@@ -415,7 +507,7 @@ export default function LiveScan() {
         <StatChip label="Units" value={totalUnits} />
         <StatChip
           label="Instant Sale"
-          value={fmt(totalAmount)}
+          value={fmt(totalAmount + bookTotal)}
           bg="bg-emerald-50"
           color="text-emerald-700"
         />
@@ -735,7 +827,9 @@ export default function LiveScan() {
               shift={shift}
               shiftId={shiftId}
               isClosed={isClosed}
-              instantSale={totalAmount}
+              scannedSale={totalAmount}
+              bookSales={bookSales}
+              packs={packOptions}
               canCommit={true}
               onCommit={() => navigate(`/shifts/${shiftId}/commit`)}
             />

@@ -58,6 +58,7 @@ model Pack {
   scannerState ScannerState?
   packStates   PackState[]
   packSales    PackSale[]
+  bookSales    ShiftBookSale[]
 
   @@map("packs")
 }
@@ -92,8 +93,30 @@ model Shift {
   createdBy  User        @relation("ShiftCreatedBy", fields: [createdById], references: [id])
   packStates PackState[]
   packSales  PackSale[]
+  bookSales  ShiftBookSale[]
 
   @@map("shifts")
+}
+
+// A whole book sold over the counter ("Outstanding Sold Book"). It comes from
+// stock, not the slot, so it never touches PackState/PackSale ticket chains.
+// The pack only identifies game, price and book size; those are snapshotted so
+// a later edit to the pack cannot rewrite history. Each row is a per-shift
+// slice and is added to Instant Sale.
+model ShiftBookSale {
+  id          Int      @id @default(autoincrement())
+  shiftId     Int      @map("shift_id")
+  packId      Int      @map("pack_id")
+  packSize    Int      @map("pack_size")
+  ticketValue Float    @map("ticket_value")
+  amount      Float
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  shift Shift @relation(fields: [shiftId], references: [id])
+  pack  Pack  @relation(fields: [packId], references: [id])
+
+  @@index([shiftId])
+  @@map("shift_book_sales")
 }
 
 model PackState {

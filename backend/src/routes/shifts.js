@@ -43,13 +43,15 @@ router.get('/', verifyAccessToken, async (req, res) => {
       _count: { select: { packStates: true } },
       packSales:  { select: { amount: true, unitsSold: true } },
       packStates: { select: { computedAmount: true, computedUnits: true } },
+      bookSales:  { select: { amount: true } },
     },
   })
   res.json(shifts.map((s) => {
-    const { packSales, packStates, ...rest } = s
-    const totalAmount = s.status === 'CLOSED'
+    const { packSales, packStates, bookSales, ...rest } = s
+    const bookAmount = bookSales.reduce((sum, b) => sum + b.amount, 0)
+    const totalAmount = bookAmount + (s.status === 'CLOSED'
       ? packSales.reduce((sum, ps) => sum + (ps.amount || 0), 0)
-      : packStates.reduce((sum, ps) => sum + (ps.computedAmount || 0), 0)
+      : packStates.reduce((sum, ps) => sum + (ps.computedAmount || 0), 0))
     const totalUnits = s.status === 'CLOSED'
       ? packSales.reduce((sum, ps) => sum + (ps.unitsSold || 0), 0)
       : packStates.reduce((sum, ps) => sum + (ps.computedUnits || 0), 0)
@@ -156,6 +158,7 @@ router.get('/:id/packstates', verifyAccessToken, async (req, res) => {
     where: { id },
     include: {
       packStates: { include: { pack: { include: { scannerState: true } } }, orderBy: { pack: { packId: 'asc' } } },
+      bookSales: { include: { pack: true }, orderBy: { createdAt: 'asc' } },
       createdBy: { select: { name: true, email: true } },
     },
   })
@@ -276,7 +279,6 @@ router.put('/:id/reconciliation', verifyAccessToken, async (req, res) => {
 
   const schema = z.object({
     onlineSale:       z.number().nullable().optional(),
-    atm:              z.number().nullable().optional(),
     onlineCash:       z.number().nullable().optional(),
     instantCash:      z.number().nullable().optional(),
     actualCashOnHand: z.number().nullable().optional(),
@@ -293,6 +295,47 @@ router.put('/:id/reconciliation', verifyAccessToken, async (req, res) => {
   })
   await audit(prisma, req.user.id, 'UPDATE', 'SHIFT', shiftId, `Updated reconciliation for shift ${shift.date} — ${shift.shiftTag}`)
   res.json(updated)
+})
+
+// ── Outstanding sold books ────────────────────────────────────────────────────
+// A whole book sold over the counter. Amount = book size × ticket price, added
+// to the shift's Instant Sale. Does not touch the slot's scan or ticket chain.
+
+router.post('/:id/book-sales', verifyAccessToken, async (req, res) => {
+  const shiftId = parseInt(req.params.id, 10)
+  const result = z.object({ packId: z.number().int() }).safeParse(req.body)
+  if (!result.success) return res.status(400).json({ error: result.error.flatten() })
+
+  const [shift, pack] = await Promise.all([
+    prisma.shift.findUnique({ where: { id: shiftId } }),
+    prisma.pack.findUnique({ where: { id: result.data.packId } }),
+  ])
+  if (!shift) return res.status(404).json({ error: 'Shift not found' })
+  if (shift.status === 'CLOSED') return res.status(409).json({ error: 'Shift is already closed' })
+  if (!pack) return res.status(404).json({ error: 'Pack not found' })
+
+  const amount = parseFloat((pack.packSize * pack.ticketValue).toFixed(2))
+  const sale = await prisma.shiftBookSale.create({
+    data: { shiftId, packId: pack.id, packSize: pack.packSize, ticketValue: pack.ticketValue, amount },
+    include: { pack: true },
+  })
+  await audit(prisma, req.user.id, 'CREATE', 'SHIFT', shiftId,
+    `Outstanding sold book ${pack.packId}${pack.gameName ? ` (${pack.gameName})` : ''} $${amount.toFixed(2)} on shift ${shift.date} — ${shift.shiftTag}`)
+  res.status(201).json(sale)
+})
+
+router.delete('/:id/book-sales/:saleId', verifyAccessToken, async (req, res) => {
+  const shiftId = parseInt(req.params.id, 10)
+  const saleId = parseInt(req.params.saleId, 10)
+
+  const sale = await prisma.shiftBookSale.findUnique({ where: { id: saleId }, include: { shift: true, pack: true } })
+  if (!sale || sale.shiftId !== shiftId) return res.status(404).json({ error: 'Book sale not found' })
+  if (sale.shift.status === 'CLOSED') return res.status(409).json({ error: 'Shift is already closed' })
+
+  await prisma.shiftBookSale.delete({ where: { id: saleId } })
+  await audit(prisma, req.user.id, 'DELETE', 'SHIFT', shiftId,
+    `Removed outstanding sold book ${sale.pack.packId} $${sale.amount.toFixed(2)} from shift ${sale.shift.date} — ${sale.shift.shiftTag}`)
+  res.json({ status: 'ok' })
 })
 
 // ── Exceptions list ───────────────────────────────────────────────────────────
@@ -426,7 +469,8 @@ router.post('/:id/commit', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER'])
     return sales
   }, { timeout: 60000 })
 
-  const totalAmount = committed.reduce((sum, s) => sum + s.amount, 0)
+  const bookTotal = (await prisma.shiftBookSale.aggregate({ where: { shiftId }, _sum: { amount: true } }))._sum.amount || 0
+  const totalAmount = committed.reduce((sum, s) => sum + s.amount, 0) + bookTotal
   await audit(prisma, req.user.id, 'COMMIT', 'SHIFT', shiftId, `Committed shift ${shift.date} — ${shift.shiftTag} (${committed.length} packs, $${totalAmount.toFixed(2)})`)
   res.json({ status: 'ok', committedAt: new Date().toISOString(), salesCount: committed.length })
 })
@@ -542,6 +586,7 @@ router.delete('/:id', verifyAccessToken, requireRole(['ADMIN']), async (req, res
   await prisma.$transaction(async (tx) => {
     await tx.packState.deleteMany({ where: { shiftId } })
     await tx.packSale.deleteMany({ where: { shiftId } })
+    await tx.shiftBookSale.deleteMany({ where: { shiftId } })
     await tx.shift.delete({ where: { id: shiftId } })
   })
   await audit(prisma, req.user.id, 'DELETE', 'SHIFT', shiftId, `Deleted shift ${shift.date} — ${shift.shiftTag}`)
