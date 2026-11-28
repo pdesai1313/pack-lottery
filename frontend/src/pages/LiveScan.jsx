@@ -1,9 +1,10 @@
 import { useRef, useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, Pencil } from 'lucide-react'
 import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale } from '../api/shifts'
-import FlagBadge, { isError } from '../components/FlagBadge'
-import StatusPill from '../components/StatusPill'
+import { isError } from '../components/FlagBadge'
+import StatusPill, { Tooltip, statusMeta } from '../components/StatusPill'
 import { useAuth } from '../context/AuthContext'
 
 function extractFromBarcode(raw) {
@@ -15,47 +16,62 @@ function isBarcode(raw) { return raw.trim().length >= 13 }
 function fmt(n) { return n != null ? `$${Number(n).toFixed(2)}` : '—' }
 function toNum(v) { return v === '' || v == null ? null : parseFloat(v) }
 
-// ── Stat chip ─────────────────────────────────────────────────────────────────
+// ── KPI pill ──────────────────────────────────────────────────────────────────
 
-function StatChip({ label, value, color = 'text-gray-700', bg = 'bg-gray-100' }) {
+const KPI_THEMES = {
+  blue:    { box: 'bg-blue-50/90 border-blue-200/90',       dot: 'bg-blue-600',    label: 'text-blue-700',    value: 'text-slate-900' },
+  violet:  { box: 'bg-violet-50/90 border-violet-200/90',   dot: 'bg-violet-600',  label: 'text-violet-700',  value: 'text-slate-900' },
+  emerald: { box: 'bg-emerald-50 border-emerald-200',       dot: 'bg-emerald-600', label: 'text-emerald-800', value: 'text-emerald-700' },
+  rose:    { box: 'bg-rose-50 border-rose-200',             dot: 'bg-rose-600',    label: 'text-rose-700',    value: 'text-rose-700' },
+}
+
+function KpiPill({ label, value, theme }) {
+  const t = KPI_THEMES[theme]
   return (
-    <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${bg}`}>
-      <span className="text-xs text-gray-500">{label}</span>
-      <span className={`text-sm font-bold ${color}`}>{value}</span>
+    <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${t.box}`}>
+      <span className={`w-2 h-2 rounded-full ${t.dot}`} />
+      <span className={`text-xs font-bold uppercase tracking-wider ${t.label}`}>{label}</span>
+      <span className={`text-base font-extrabold tabular-nums ${t.value}`}>{value}</span>
     </div>
   )
 }
 
 // ── Filter bar ────────────────────────────────────────────────────────────────
 
+const FILTER_STYLES = {
+  all:       { active: 'bg-blue-600 text-white',    idle: 'text-slate-700 hover:bg-white',       pill: 'bg-slate-200 text-slate-700' },
+  errors:    { active: 'bg-rose-600 text-white',    idle: 'text-rose-700 hover:bg-rose-50',       pill: 'bg-rose-100 text-rose-700' },
+  warnings:  { active: 'bg-amber-500 text-white',   idle: 'text-amber-800 hover:bg-amber-50',     pill: 'bg-amber-100 text-amber-800' },
+  ok:        { active: 'bg-emerald-600 text-white', idle: 'text-emerald-800 hover:bg-emerald-50', pill: 'bg-emerald-100 text-emerald-800' },
+  unscanned: { active: 'bg-slate-800 text-white',   idle: 'text-slate-700 hover:bg-white',        pill: 'bg-slate-200 text-slate-700' },
+}
+
 function FilterBar({ filter, onFilter, search, onSearch, counts }) {
   const filters = [
-    { key: 'all',       label: 'All',       count: counts.all,       errorStyle: false },
-    { key: 'errors',    label: 'Errors',    count: counts.errors,    errorStyle: true  },
-    { key: 'warnings',  label: 'Warnings',  count: counts.warnings,  errorStyle: false },
-    { key: 'ok',        label: 'OK',        count: counts.ok,        errorStyle: false },
-    { key: 'unscanned', label: 'Unscanned', count: counts.unscanned, errorStyle: false },
+    { key: 'all',       label: 'All',       count: counts.all },
+    { key: 'errors',    label: 'Errors',    count: counts.errors },
+    { key: 'warnings',  label: 'Warnings',  count: counts.warnings },
+    { key: 'ok',        label: 'OK',        count: counts.ok },
+    { key: 'unscanned', label: 'Unscanned', count: counts.unscanned },
   ]
   return (
     <div className="flex items-center gap-3 flex-wrap mb-4">
-      <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs shadow-sm">
+      <div className="flex gap-0.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90 text-xs">
         {filters.map((f) => {
           const isActive = filter === f.key
-          const hasErrors = f.errorStyle && f.count > 0
+          const st = FILTER_STYLES[f.key]
           return (
             <button
               key={f.key}
               onClick={() => onFilter(f.key)}
-              className={`px-3 py-1.5 font-medium transition-colors border-r border-gray-200 last:border-r-0 ${
-                isActive
-                  ? 'bg-blue-600 text-white'
-                  : hasErrors
-                  ? 'bg-red-50 text-red-600 hover:bg-red-100'
-                  : 'bg-white text-gray-600 hover:bg-gray-50'
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
+                isActive ? `${st.active} font-extrabold shadow-sm` : `${st.idle} font-bold`
               }`}
             >
               {f.label}
-              <span className={`ml-1.5 font-normal ${isActive ? 'text-blue-200' : hasErrors ? 'text-red-400' : 'text-gray-400'}`}>
+              <span className={`px-1.5 rounded-md text-[11px] font-extrabold tabular-nums ${
+                isActive ? 'bg-white/25 text-white' : st.pill
+              }`}>
                 {f.count}
               </span>
             </button>
@@ -64,14 +80,14 @@ function FilterBar({ filter, onFilter, search, onSearch, counts }) {
       </div>
       <div className="flex items-center gap-1">
         <input
-          className="input py-1 text-xs w-44"
+          className="w-44 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
           placeholder="Search pack #…"
           value={search}
           onChange={(e) => onSearch(e.target.value)}
         />
         {search && (
           <button
-            className="text-gray-400 hover:text-gray-600 text-sm px-1"
+            className="text-slate-400 hover:text-slate-600 text-sm px-1"
             onClick={() => onSearch('')}
             title="Clear search"
           >✕</button>
@@ -81,17 +97,47 @@ function FilterBar({ filter, onFilter, search, onSearch, counts }) {
   )
 }
 
+// ── Table cell helpers ────────────────────────────────────────────────────────
+
+function pricePillClass(value) {
+  if (value >= 50)  return 'bg-amber-100 text-amber-900 border-amber-300'
+  if (value === 30) return 'bg-violet-100 text-violet-900 border-violet-300'
+  if (value === 20) return 'bg-emerald-100 text-emerald-900 border-emerald-300'
+  if (value === 10) return 'bg-sky-100 text-sky-900 border-sky-300'
+  if (value === 5)  return 'bg-orange-100 text-orange-900 border-orange-300'
+  return 'bg-slate-100 text-slate-800 border-slate-300'
+}
+
+function FlagPill({ flag }) {
+  const { label, Icon, tip } = statusMeta(flag)
+  const cls = flag === 'OK' ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+    : isError(flag)         ? 'bg-rose-100 text-rose-700 border-rose-300'
+    : 'bg-amber-100 text-amber-900 border-amber-300'
+  return (
+    <Tooltip text={tip}>
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${cls}`}>
+        {Icon && <Icon size={11} strokeWidth={2.5} className="flex-shrink-0" />}
+        {label}
+      </span>
+    </Tooltip>
+  )
+}
+
 // ── Reconciliation panel ──────────────────────────────────────────────────────
 
-function ReconField({ label, value, onChange, onBlur, isClosed, displayValue }) {
+function ReconField({ label, value, onChange, onBlur, isClosed, displayValue, emphasis = false }) {
   return (
     <div className="flex items-center justify-between gap-2 py-0.5">
-      <label className="text-xs text-gray-500 whitespace-nowrap">{label}</label>
+      <label className={`text-xs whitespace-nowrap ${emphasis ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-600'}`}>{label}</label>
       {isClosed ? (
-        <span className="font-mono text-xs font-semibold text-gray-700">{displayValue}</span>
+        <span className={`text-xs tabular-nums ${emphasis ? 'font-extrabold text-indigo-900' : 'font-bold text-slate-800'}`}>{displayValue}</span>
       ) : (
         <input
-          className="input py-0.5 text-xs w-28 text-right font-mono tabular-nums"
+          className={`w-28 px-2 py-1 rounded-lg border text-xs text-right tabular-nums focus:outline-none focus:ring-4 ${
+            emphasis
+              ? 'bg-indigo-50/60 border-indigo-300 font-extrabold text-indigo-900 focus:border-indigo-600 focus:ring-indigo-500/20'
+              : 'bg-white border-slate-200 font-bold text-slate-900 focus:border-blue-600 focus:ring-blue-500/20'
+          }`}
           type="number"
           step="0.01"
           placeholder="0.00"
@@ -134,12 +180,12 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
   return (
     <div className="pt-1">
       <div className="flex items-center justify-between py-0.5">
-        <span className="text-xs text-gray-500">
-          Outstanding Sold Book {!isClosed && <span className="text-gray-300">(optional)</span>}
+        <span className="text-xs font-semibold text-slate-600">
+          Outstanding Sold Book {!isClosed && <span className="font-normal text-slate-400">(optional)</span>}
         </span>
         {!isClosed && bookSales.length > 0 && !adding && (
           <button
-            className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 px-1.5 rounded border border-emerald-200 bg-emerald-50"
+            className="text-xs font-extrabold text-emerald-700 hover:text-emerald-900 px-1.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100"
             onClick={() => setAdding(true)}
             title="Add another sold book"
           >+</button>
@@ -148,14 +194,14 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
 
       {bookSales.map((b) => (
         <div key={b.id} className="flex items-center justify-between gap-2 py-0.5 pl-2">
-          <span className="text-[11px] text-gray-500 truncate" title={packLabel(b.pack)}>
+          <span className="text-[11px] font-semibold text-slate-500 truncate" title={packLabel(b.pack)}>
             {b.pack.packId}{b.pack.gameName ? ` · ${b.pack.gameName}` : ''} · ${b.ticketValue} × {b.packSize}
           </span>
           <span className="flex items-center gap-1 flex-shrink-0">
-            <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">{fmt(b.amount)}</span>
+            <span className="text-xs font-extrabold text-emerald-700 tabular-nums">{fmt(b.amount)}</span>
             {!isClosed && (
               <button
-                className="text-gray-300 hover:text-red-500 text-xs px-0.5"
+                className="text-slate-300 hover:text-rose-500 text-xs px-0.5"
                 onClick={() => removeMutation.mutate(b.id)}
                 disabled={removeMutation.isPending}
                 title="Remove this book"
@@ -168,7 +214,7 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
       {showPicker && (
         <div className="flex items-center gap-1 pl-2 py-0.5">
           <select
-            className="input py-0.5 text-xs flex-1 min-w-0"
+            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 tabular-nums focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
             value=""
             disabled={addMutation.isPending}
             onChange={(e) => e.target.value && addMutation.mutate(parseInt(e.target.value, 10))}
@@ -179,12 +225,12 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
             ))}
           </select>
           {adding && (
-            <button className="text-gray-400 hover:text-gray-600 text-xs px-1" onClick={() => setAdding(false)} title="Cancel">✕</button>
+            <button className="text-slate-400 hover:text-slate-600 text-xs px-1" onClick={() => setAdding(false)} title="Cancel">✕</button>
           )}
         </div>
       )}
 
-      {error && <p className="text-red-500 text-[11px] pl-2">{error}</p>}
+      {error && <p className="text-rose-600 text-[11px] font-semibold pl-2">{error}</p>}
     </div>
   )
 }
@@ -229,123 +275,106 @@ function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales,
   const overallIsOver   = overallTotal != null && overallTotal > 0.01
   const overallIsUnder  = overallTotal != null && overallTotal < -0.01
 
-  const overallBg    = overallIsGood  ? 'bg-emerald-50 border-emerald-200'
-    : overallIsOver  ? 'bg-blue-50 border-blue-200'
-    : overallIsUnder ? 'bg-red-50 border-red-200'
-    : 'bg-gray-50 border-gray-200'
-
-  const overallColor = overallIsGood  ? 'text-emerald-700'
-    : overallIsOver  ? 'text-blue-700'
-    : overallIsUnder ? 'text-red-600'
-    : 'text-gray-400'
-
-  const overallLabel = overallIsGood  ? 'Balanced'
-    : overallIsOver  ? 'Over'
-    : overallIsUnder ? 'Short'
-    : '—'
+  const overall = overallIsGood  ? { card: 'border-emerald-200 bg-emerald-50/70', pill: 'bg-emerald-600 text-white', value: 'text-emerald-700', label: 'BALANCED' }
+    : overallIsOver              ? { card: 'border-amber-200 bg-amber-50/80',     pill: 'bg-amber-500 text-white',   value: 'text-amber-800',   label: 'OVER' }
+    : overallIsUnder             ? { card: 'border-rose-200 bg-rose-50/80',       pill: 'bg-rose-600 text-white',    value: 'text-rose-700',    label: 'SHORT' }
+    : { card: 'border-slate-200 bg-slate-50', pill: 'bg-slate-200 text-slate-700', value: 'text-slate-400', label: 'PENDING' }
 
   return (
-    <div className="w-96 flex-shrink-0">
-      <div className="card sticky top-20 p-0 overflow-hidden">
+    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
+      <div className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-500" />
 
-        {/* Panel header */}
-        <div className="px-4 py-3 border-b border-gray-100 bg-gray-50">
-          <p className="text-xs font-bold text-gray-700 uppercase tracking-wider">Reconciliation</p>
+      {/* Panel header */}
+      <div className="px-4 py-3 border-b border-slate-100">
+        <p className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">Reconciliation</p>
+      </div>
+
+      <div className="p-4 space-y-4">
+        {/* Sales */}
+        <div>
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-600 mb-2">Sales</p>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between py-0.5">
+              <span className="text-xs font-semibold text-slate-600">Instant Sale</span>
+              <span className="text-base font-extrabold text-emerald-600 tabular-nums">{fmt(instantSale)}</span>
+            </div>
+            {bookTotal > 0 && (
+              <div className="flex items-center justify-between pl-2 text-[11px] font-semibold text-slate-400 tabular-nums">
+                <span>Scanned {fmt(scannedSale)} + Books {fmt(bookTotal)}</span>
+              </div>
+            )}
+            <ReconField
+              label="Online Sale"
+              value={fields.onlineSale}
+              onChange={setField('onlineSale')}
+              onBlur={handleBlur}
+              isClosed={isClosed}
+              displayValue={fmt(toNum(fields.onlineSale))}
+            />
+            <OutstandingBooks shiftId={shiftId} bookSales={bookSales} packs={packs} isClosed={isClosed} />
+          </div>
         </div>
 
-        <div className="p-4 space-y-4">
-          {/* Sales */}
-          <div>
-            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Sales</p>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between py-0.5">
-                <span className="text-xs text-gray-500">Instant Sale</span>
-                <span className="font-mono text-xs font-bold text-emerald-700">{fmt(instantSale)}</span>
-              </div>
-              {bookTotal > 0 && (
-                <div className="flex items-center justify-between pl-2 text-[11px] text-gray-400">
-                  <span>Scanned {fmt(scannedSale)} + Books {fmt(bookTotal)}</span>
-                </div>
-              )}
-              <ReconField
-                label="Online Sale"
-                value={fields.onlineSale}
-                onChange={setField('onlineSale')}
-                onBlur={handleBlur}
-                isClosed={isClosed}
-                displayValue={fmt(toNum(fields.onlineSale))}
-              />
-              <OutstandingBooks shiftId={shiftId} bookSales={bookSales} packs={packs} isClosed={isClosed} />
-            </div>
+        <div className="border-t border-dashed border-slate-200" />
+
+        {/* Cash */}
+        <div>
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-blue-600 mb-2">Cash</p>
+          <div className="space-y-1">
+            <ReconField label="Online Cash" value={fields.onlineCash} onChange={setField('onlineCash')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.onlineCash))} />
+            <ReconField label="Instant Cash" value={fields.instantCash} onChange={setField('instantCash')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.instantCash))} />
+            <ReconField label="Actual COH" value={fields.actualCashOnHand} onChange={setField('actualCashOnHand')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.actualCashOnHand))} emphasis />
           </div>
-
-          <div className="border-t border-dashed border-gray-200" />
-
-          {/* Cash */}
-          <div>
-            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Cash</p>
-            <div className="space-y-1">
-              <ReconField label="Online Cash" value={fields.onlineCash} onChange={setField('onlineCash')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.onlineCash))} />
-              <ReconField label="Instant Cash" value={fields.instantCash} onChange={setField('instantCash')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.instantCash))} />
-              <ReconField label="Actual COH" value={fields.actualCashOnHand} onChange={setField('actualCashOnHand')} onBlur={handleBlur} isClosed={isClosed} displayValue={fmt(toNum(fields.actualCashOnHand))} />
-            </div>
-          </div>
-
-          <div className="border-t border-dashed border-gray-200" />
-
-          {/* Computed totals */}
-          <div>
-            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Totals</p>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between text-gray-500">
-                <span>Total Sale</span>
-                <span className="font-mono tabular-nums">{fmt(totalSale)}</span>
-              </div>
-              <div className="flex justify-between text-gray-500">
-                <span>Total Cash</span>
-                <span className="font-mono tabular-nums">{fmt(totalCash)}</span>
-              </div>
-              <div className="flex justify-between text-gray-500">
-                <span>Expected COH</span>
-                <span className="font-mono tabular-nums">{fmt(expectedCOH)}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Overall Total — prominent display */}
-          <div className={`rounded-lg border px-3 py-3 ${overallBg}`}>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Overall Total</p>
-                <p className={`text-xl font-bold font-mono tabular-nums mt-0.5 ${overallColor}`}>
-                  {overallTotal != null
-                    ? (overallTotal > 0 ? `+${fmt(overallTotal)}` : fmt(overallTotal))
-                    : '—'}
-                </p>
-              </div>
-              {overallTotal != null && (
-                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                  overallIsGood  ? 'bg-emerald-100 text-emerald-700'
-                  : overallIsOver  ? 'bg-blue-100 text-blue-700'
-                  : 'bg-red-100 text-red-700'
-                }`}>{overallLabel}</span>
-              )}
-            </div>
-          </div>
-
-          {!isClosed && canCommit && (
-            <button
-              className="btn-primary w-full"
-              onClick={onCommit}
-            >
-              Review &amp; Commit →
-            </button>
-          )}
-
-          {saveMutation.isError && (
-            <p className="text-red-500 text-xs text-center">Save failed — check connection</p>
-          )}
         </div>
+
+        <div className="border-t border-dashed border-slate-200" />
+
+        {/* Computed totals */}
+        <div>
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-violet-600 mb-2">Totals</p>
+          <div className="space-y-1.5 text-xs">
+            <div className="flex justify-between font-semibold text-slate-600">
+              <span>Total Sale</span>
+              <span className="font-bold text-slate-900 tabular-nums">{fmt(totalSale)}</span>
+            </div>
+            <div className="flex justify-between font-semibold text-slate-600">
+              <span>Total Cash</span>
+              <span className="font-bold text-slate-900 tabular-nums">{fmt(totalCash)}</span>
+            </div>
+            <div className="flex justify-between font-semibold text-slate-600">
+              <span>Expected COH</span>
+              <span className="font-extrabold text-blue-700 tabular-nums">{fmt(expectedCOH)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Overall Total — prominent display */}
+        <div className={`rounded-2xl p-4 border-2 tabular-nums ${overall.card}`}>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Overall Total</p>
+              <p className={`text-2xl font-extrabold tabular-nums mt-0.5 ${overall.value}`}>
+                {overallTotal != null
+                  ? (overallTotal > 0 ? `+${fmt(overallTotal)}` : fmt(overallTotal))
+                  : '—'}
+              </p>
+            </div>
+            <span className={`text-[11px] font-extrabold tracking-wider px-2.5 py-1 rounded-full ${overall.pill}`}>{overall.label}</span>
+          </div>
+        </div>
+
+        {!isClosed && canCommit && (
+          <button
+            className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-extrabold shadow-md shadow-blue-600/20 transition"
+            onClick={onCommit}
+          >
+            Review &amp; Commit →
+          </button>
+        )}
+
+        {saveMutation.isError && (
+          <p className="text-rose-600 text-xs font-semibold text-center">Save failed — check connection</p>
+        )}
       </div>
     </div>
   )
@@ -452,10 +481,10 @@ export default function LiveScan() {
   })
 
   if (isLoading) return (
-    <div className="flex items-center justify-center h-40 text-gray-400 text-sm">Loading shift…</div>
+    <div className="flex items-center justify-center h-40 text-slate-400 text-sm">Loading shift…</div>
   )
   if (!shift) return (
-    <div className="flex items-center justify-center h-40 text-red-500 text-sm">Shift not found</div>
+    <div className="flex items-center justify-center h-40 text-rose-500 text-sm">Shift not found</div>
   )
 
   const isClosed = shift.status === 'CLOSED'
@@ -475,20 +504,33 @@ export default function LiveScan() {
     unscanned: packStates.filter((ps) => ps.endTicket == null).length,
   }
 
+  const scanInputBase = 'px-2.5 py-1.5 rounded-xl text-xs font-bold tabular-nums border transition-all duration-100 focus:outline-none focus:ring-4'
+  const scanInputState = (hasError, isScanned) => hasError
+    ? 'border-rose-400 bg-white text-rose-700 focus:border-rose-600 focus:ring-rose-500/20'
+    : isScanned
+    ? 'border-emerald-400 bg-white text-emerald-900 focus:border-emerald-600 focus:ring-emerald-500/20'
+    : 'border-blue-200/90 bg-slate-50/70 text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-600 focus:ring-blue-500/20'
+
+  const th = 'px-3 py-3 whitespace-nowrap'
+
   return (
-    <div>
+    <div className="max-w-[1600px] w-full mx-auto">
       {/* ── Page header ───────────────────────────────────────────────────── */}
       <div className="flex items-start justify-between mb-4 gap-4">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <h2 className="text-xl font-bold text-gray-900">Live Scan</h2>
+          <div className="flex items-center gap-2.5 mb-1.5">
+            <span className="w-3 h-7 rounded-full bg-gradient-to-b from-blue-600 to-indigo-600" />
+            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Live Scan</h2>
             {isClosed && <StatusPill status="CLOSED" />}
           </div>
-          <p className="text-gray-500 text-sm">{shift.date} · {shift.shiftTag}</p>
+          <div className="flex items-center gap-2 text-sm text-slate-500 font-semibold">
+            <span className="tabular-nums">{shift.date}</span>
+            <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-xs font-bold px-2.5 py-0.5 rounded-md">{shift.shiftTag}</span>
+          </div>
         </div>
         {!isClosed && (
           <button
-            className="btn-secondary btn-sm flex-shrink-0"
+            className="btn-secondary btn-sm flex-shrink-0 font-bold"
             onClick={() => navigate(`/shifts/${shiftId}/commit`)}
           >
             Review &amp; Commit →
@@ -496,33 +538,16 @@ export default function LiveScan() {
         )}
       </div>
 
-      {/* ── Stat chips ────────────────────────────────────────────────────── */}
+      {/* ── KPI pills ─────────────────────────────────────────────────────── */}
       <div className="flex gap-2 flex-wrap mb-4">
-        <StatChip
-          label="Scanned"
-          value={`${scannedCount} / ${packStates.length}`}
-          bg={scannedCount === packStates.length ? 'bg-emerald-50' : 'bg-gray-100'}
-          color={scannedCount === packStates.length ? 'text-emerald-700' : 'text-gray-700'}
-        />
-        <StatChip label="Units" value={totalUnits} />
-        <StatChip
-          label="Instant Sale"
-          value={fmt(totalAmount + bookTotal)}
-          bg="bg-emerald-50"
-          color="text-emerald-700"
-        />
-        {errorCount > 0 && (
-          <StatChip
-            label="Errors"
-            value={errorCount}
-            bg="bg-red-50"
-            color="text-red-600"
-          />
-        )}
+        <KpiPill theme="blue" label="Scanned" value={`${scannedCount} / ${packStates.length}`} />
+        <KpiPill theme="violet" label="Units" value={totalUnits} />
+        <KpiPill theme="emerald" label="Instant Sale" value={fmt(totalAmount + bookTotal)} />
+        {errorCount > 0 && <KpiPill theme="rose" label="Errors" value={errorCount} />}
       </div>
 
       {isClosed && (
-        <div className="rounded-lg bg-gray-100 border border-gray-200 text-gray-600 text-xs px-3 py-2.5 mb-4">
+        <div className="rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-xs font-semibold px-3 py-2.5 mb-4">
           This shift is closed — showing committed data.
         </div>
       )}
@@ -534,35 +559,33 @@ export default function LiveScan() {
         counts={counts}
       />
 
-      {/* ── Two-column layout ─────────────────────────────────────────────── */}
-      <div className="flex gap-3 items-start">
+      {/* ── Workspace: table + reconciliation side by side from md up ─────── */}
+      <div className="flex flex-col md:flex-row items-start gap-3.5 relative">
 
         {/* Scan table */}
-        <div className="flex-1 min-w-0 card p-0 overflow-hidden">
-          <div className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 300px)' }}>
-          <table className="w-full text-sm" style={{ tableLayout: 'auto' }}>
-            <thead className="bg-gray-50 border-b-2 border-gray-200 sticky top-0 z-10">
-              <tr>
-                {/* left-border accent spacer */}
-                <th className="w-1 p-0 sticky left-0 bg-gray-50 z-20" />
-                <th className="text-left px-2 py-2.5 text-xs font-medium text-gray-500 sticky left-1 bg-gray-50 z-20 w-8">#</th>
-                <th className="text-left px-3 py-2.5 text-xs font-medium text-gray-500 sticky left-9 bg-gray-50 z-20 whitespace-nowrap">Pack</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">Size</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">Price</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">Start</th>
-                <th style={{ width: '152px' }} className="text-left px-3 py-2.5 text-xs font-medium text-gray-500 bg-blue-50/50">Scan</th>
-                <th style={{ width: '52px' }} className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">End</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">Units</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">Amount</th>
-                <th className="text-center px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">Mode</th>
-                <th style={{ width: '110px' }} className="text-left px-3 py-2.5 text-xs font-medium text-gray-500 whitespace-nowrap">Flags</th>
+        <div className="flex-1 w-full min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto max-h-[690px] overflow-y-auto">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 z-20 bg-gradient-to-r from-slate-100 via-indigo-50/60 to-slate-100 border-b-2 border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+              <tr className="border-l-4 border-l-transparent">
+                <th className={`${th} w-10 text-center`}>#</th>
+                <th className={`${th} min-w-[130px] text-left`}>Pack</th>
+                <th className={`${th} w-14 text-center`}>Size</th>
+                <th className={`${th} w-[72px] text-center`}>Price</th>
+                <th className={`${th} w-[72px] text-center`}>Start</th>
+                <th className={`${th} w-40 text-left`}>Scan</th>
+                <th className={`${th} w-16 text-center`}>End</th>
+                <th className={`${th} w-16 text-center`}>Units</th>
+                <th className={`${th} w-24 text-right`}>Amount</th>
+                <th className={`${th} w-32 text-center`}>Mode</th>
+                <th className={`${th} w-28 text-right`}>Flags</th>
               </tr>
             </thead>
 
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-slate-100">
               {visiblePackStates.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="text-center text-gray-400 text-sm py-12">
+                  <td colSpan={11} className="text-center text-slate-400 text-sm font-semibold py-12">
                     No packs match this filter.
                   </td>
                 </tr>
@@ -580,78 +603,57 @@ export default function LiveScan() {
                 const liveExtracted = liveVal && isBarcode(liveVal) ? extractFromBarcode(liveVal) : liveVal || null
                 const displayEnd = ps.endTicket ?? (liveVal && mode === 'scanner' ? liveExtracted : null)
 
-                // Row background
-                const rowBg = isActive  ? 'bg-blue-100'
-                  : hasError            ? 'bg-red-50'
-                  : hasWarning          ? 'bg-amber-50/70'
-                  : isScanned           ? (idx % 2 === 0 ? 'bg-emerald-50/50' : 'bg-emerald-50/80')
-                  : idx % 2 === 0       ? 'bg-white'
-                  : 'bg-slate-50/70'
+                // Row accent + tint. The focused row keeps a blue highlight so
+                // the operator can see where the next scan will land.
+                const rowCls = isActive ? 'border-l-blue-500 bg-blue-100/70'
+                  : hasError            ? 'border-l-rose-500 bg-rose-50/75 hover:bg-rose-50'
+                  : hasWarning          ? 'border-l-amber-400 bg-amber-50/35 hover:bg-amber-50/60'
+                  : isScanned           ? 'border-l-emerald-500 bg-emerald-50/40 hover:bg-emerald-50/70'
+                  : 'border-l-transparent bg-white hover:bg-blue-50/35'
 
-                // Left-border accent color
-                const accentColor = isActive   ? 'bg-blue-500'
-                  : hasError                   ? 'bg-red-500'
-                  : hasWarning                 ? 'bg-amber-400'
-                  : isScanned                  ? 'bg-emerald-500'
-                  : 'bg-transparent'
+                const endColor = displayEnd == null ? 'text-slate-300'
+                  : hasError ? 'text-rose-600'
+                  : 'text-indigo-700'
 
-                // Number colors
-                const unitsColor = ps.computedUnits == null ? 'text-gray-300'
-                  : ps.computedUnits < 0      ? 'text-red-600 font-bold'
-                  : ps.computedUnits === 0    ? 'text-gray-400'
-                  : 'text-gray-900 font-semibold'
-                const amountColor = ps.computedAmount == null ? 'text-gray-300'
-                  : ps.computedAmount < 0     ? 'text-red-600 font-bold'
-                  : 'text-emerald-700 font-semibold'
-
-                // Sticky cell background (must be solid, no opacity)
-                const stickyBg = isActive  ? 'bg-blue-100'
-                  : hasError               ? 'bg-red-50'
-                  : hasWarning             ? 'bg-amber-50'
-                  : isScanned              ? 'bg-emerald-50'
-                  : idx % 2 === 0          ? 'bg-white'
-                  : 'bg-slate-50'
+                const amountColor = ps.computedAmount == null ? 'text-slate-300'
+                  : ps.computedAmount < 0     ? 'text-rose-600'
+                  : ps.computedAmount === 0   ? 'text-slate-600'
+                  : 'text-emerald-700'
 
                 return (
-                  <tr
-                    key={ps.id}
-                    className={`${rowBg} hover:bg-blue-50/40 transition-colors duration-75 group`}
-                  >
-                    {/* Left border accent (narrow column) */}
-                    <td className={`w-1 p-0 sticky left-0 z-10 ${stickyBg}`}>
-                      <div className={`h-full w-1 min-h-[40px] ${accentColor}`} />
-                    </td>
-
-                    {/* Row number */}
-                    <td className={`px-2 py-2.5 text-gray-400 text-xs sticky left-1 z-10 ${stickyBg}`}>
+                  <tr key={ps.id} className={`border-l-4 transition-colors duration-75 ${rowCls}`}>
+                    {/* # */}
+                    <td className="px-2 py-2.5 w-10 text-center text-xs font-extrabold text-slate-400 tabular-nums">
                       {idx + 1}
                     </td>
 
-                    {/* Pack ID */}
-                    <td className={`px-3 py-2.5 sticky left-9 z-10 ${stickyBg}`}>
-                      <p className="font-mono font-bold text-xs whitespace-nowrap text-gray-800">{ps.pack.packId}</p>
-                      {ps.pack.gameName && (
-                        <p className="text-gray-400 text-[10px] whitespace-nowrap mt-0.5">{ps.pack.gameName}</p>
-                      )}
+                    {/* Pack */}
+                    <td className="px-3 py-2.5 min-w-[130px]">
+                      <p className="text-sm font-extrabold text-slate-900 tracking-tight whitespace-nowrap tabular-nums">{ps.pack.packId}</p>
+                      <p className="text-[11px] font-semibold text-slate-500 mt-0.5 whitespace-nowrap">
+                        {ps.pack.gameName || `$${ps.pack.ticketValue.toFixed(0)} Pack`}
+                      </p>
                     </td>
 
                     {/* Size */}
-                    <td className="px-3 py-2.5 text-right text-xs text-gray-500 whitespace-nowrap tabular-nums">
+                    <td className="px-3 py-2.5 w-14 text-center text-sm font-semibold text-slate-600 tabular-nums">
                       {ps.pack.packSize}
                     </td>
 
                     {/* Price */}
-                    <td className="px-3 py-2.5 text-right text-xs text-gray-500 whitespace-nowrap tabular-nums">
-                      ${ps.pack.ticketValue.toFixed(0)}
+                    <td className="px-3 py-2.5 w-[72px] text-center">
+                      <span className={`inline-flex items-center justify-center min-w-[46px] px-2 py-0.5 rounded-lg text-xs font-extrabold border tabular-nums ${pricePillClass(ps.pack.ticketValue)}`}>
+                        ${ps.pack.ticketValue.toFixed(0)}
+                      </span>
                     </td>
 
                     {/* Start */}
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="px-3 py-2.5 w-[72px] text-center">
                       {isClosed ? (
-                        <span className="font-mono text-xs font-medium tabular-nums">{ps.startTicket ?? '—'}</span>
+                        <span className="text-sm font-extrabold text-slate-900 tabular-nums">{ps.startTicket ?? '—'}</span>
                       ) : isAdmin && editingStart[ps.id] ? (
                         <input
-                          className="input w-20 text-xs py-1 font-mono text-right"
+                          className="w-20 px-2 py-1 rounded-lg border border-blue-300 bg-white text-sm font-extrabold text-center tabular-nums focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
                           type="number"
                           autoFocus
                           defaultValue={ps.startTicket ?? ''}
@@ -668,19 +670,21 @@ export default function LiveScan() {
                           }}
                         />
                       ) : ps.startTicket != null ? (
-                        <span className="inline-flex items-center gap-1 group/start">
-                          <span className="font-mono text-xs font-medium tabular-nums">{ps.startTicket}</span>
-                          {isAdmin && (
-                            <button
-                              className="text-gray-200 group-hover/start:text-blue-400 hover:!text-blue-600 text-sm leading-none transition-colors"
-                              title="Edit start ticket"
-                              onClick={() => setEditingStart((p) => ({ ...p, [ps.id]: true }))}
-                            >✎</button>
-                          )}
-                        </span>
+                        isAdmin ? (
+                          <button
+                            className="group/start inline-flex items-center gap-1 hover:bg-slate-200/60 rounded-lg px-1.5 py-1 transition-colors"
+                            title="Edit start ticket"
+                            onClick={() => setEditingStart((p) => ({ ...p, [ps.id]: true }))}
+                          >
+                            <span className="text-sm font-extrabold text-slate-900 tabular-nums">{ps.startTicket}</span>
+                            <Pencil size={11} strokeWidth={2.5} className="text-slate-300 group-hover/start:text-blue-600 transition-colors" />
+                          </button>
+                        ) : (
+                          <span className="text-sm font-extrabold text-slate-900 tabular-nums">{ps.startTicket}</span>
+                        )
                       ) : (
                         <input
-                          className="input w-16 text-xs py-1 text-right"
+                          className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-center tabular-nums placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
                           type="number"
                           placeholder="Set…"
                           onKeyDown={(e) => { if (e.key === 'Enter' && e.target.value) startMutation.mutate({ packId: ps.packId, startTicket: Number(e.target.value) }) }}
@@ -689,21 +693,17 @@ export default function LiveScan() {
                       )}
                     </td>
 
-                    {/* Scan cell */}
-                    <td className="px-3 py-2 bg-blue-50/20">
+                    {/* Scan */}
+                    <td className="px-3 py-2 w-40">
                       {isClosed ? (
-                        <span className="font-mono text-xs text-gray-500 truncate block max-w-[120px]" title={ps.rawBarcode || ''}>
+                        <span className="text-xs font-semibold text-slate-500 tabular-nums truncate block max-w-[140px]" title={ps.rawBarcode || ''}>
                           {ps.rawBarcode || '—'}
                         </span>
                       ) : mode === 'scanner' ? (
                         <div>
                           <input
                             ref={(el) => (inputRefs.current[ps.id] = el)}
-                            className={`input w-36 text-xs py-1.5 font-mono transition-all duration-100 focus:ring-2 ${
-                              hasError    ? 'border-red-400 focus:ring-red-300'
-                              : isScanned ? 'border-emerald-400 focus:ring-emerald-300'
-                              : 'border-blue-300 focus:ring-blue-300'
-                            }`}
+                            className={`w-36 lg:w-40 ${scanInputBase} ${scanInputState(hasError, isScanned)}`}
                             type="text"
                             placeholder="Scan barcode…"
                             value={liveVal}
@@ -713,31 +713,29 @@ export default function LiveScan() {
                             onKeyDown={(e) => handleKeyDown(e, ps, idx)}
                           />
                           {ps.rawBarcode && !liveVal && (
-                            <p className="font-mono text-[10px] text-gray-400 truncate max-w-[144px] mt-0.5" title={ps.rawBarcode}>
+                            <p className="text-[10px] font-semibold text-slate-400 tabular-nums truncate max-w-[160px] mt-0.5" title={ps.rawBarcode}>
                               {ps.rawBarcode}
                             </p>
                           )}
                         </div>
                       ) : (
-                        <span className="text-gray-400 text-xs italic">manual mode</span>
+                        <span className="text-slate-400 text-xs font-semibold italic">manual mode</span>
                       )}
                       {rowErrors[ps.id] && (
-                        <p className="text-red-600 text-[10px] font-medium mt-1 bg-red-50 px-1 py-0.5 rounded">
+                        <p className="text-rose-700 text-[10px] font-bold mt-1 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-md">
                           {rowErrors[ps.id]}
                         </p>
                       )}
                     </td>
 
                     {/* End */}
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="px-3 py-2.5 w-16 text-center">
                       {isClosed || mode === 'scanner' ? (
-                        <span className="font-mono text-xs font-semibold tabular-nums">{displayEnd ?? '—'}</span>
+                        <span className={`text-sm font-extrabold tabular-nums ${endColor}`}>{displayEnd ?? '—'}</span>
                       ) : (
                         <input
                           ref={(el) => (inputRefs.current[ps.id] = el)}
-                          className={`input w-16 text-xs py-1.5 font-mono text-right ${
-                            hasError ? 'border-red-400' : isScanned ? 'border-emerald-400' : ''
-                          }`}
+                          className={`w-16 text-center ${scanInputBase} ${scanInputState(hasError, isScanned)}`}
                           type="text"
                           placeholder="#"
                           value={liveVal}
@@ -750,30 +748,38 @@ export default function LiveScan() {
                     </td>
 
                     {/* Units */}
-                    <td className={`px-3 py-2.5 text-xs text-right tabular-nums ${unitsColor}`}>
-                      {ps.computedUnits ?? '—'}
+                    <td className="px-3 py-2.5 w-16 text-center">
+                      {ps.computedUnits == null ? (
+                        <span className="text-sm font-bold text-slate-300">—</span>
+                      ) : hasError || ps.computedUnits < 0 ? (
+                        <span className="text-sm font-extrabold text-rose-600 tabular-nums">{ps.computedUnits}</span>
+                      ) : (
+                        <span className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 rounded-md text-xs font-extrabold bg-violet-100 text-violet-900 tabular-nums">
+                          {ps.computedUnits}
+                        </span>
+                      )}
                     </td>
 
                     {/* Amount */}
-                    <td className={`px-3 py-2.5 text-xs text-right tabular-nums ${amountColor}`}>
+                    <td className={`px-3 py-2.5 w-24 text-right text-sm font-extrabold tabular-nums whitespace-nowrap ${amountColor}`}>
                       {ps.computedAmount != null ? fmt(ps.computedAmount) : '—'}
                     </td>
 
-                    {/* Mode toggle */}
-                    <td className="px-3 py-2.5 text-center">
+                    {/* Mode */}
+                    <td className="px-3 py-2.5 w-32 text-center">
                       {!isClosed && (
-                        <div className="flex rounded-lg overflow-hidden border border-gray-200 w-fit mx-auto text-xs shadow-sm">
+                        <div className="inline-flex bg-slate-100 p-0.5 rounded-xl border border-slate-200/90 text-xs">
                           <button
-                            className={`px-2 py-1 font-medium transition-colors ${
-                              mode === 'scanner' ? 'bg-blue-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'
+                            className={`px-2.5 py-1 rounded-lg transition-colors ${
+                              mode === 'scanner' ? 'bg-blue-600 text-white font-extrabold shadow-sm' : 'text-slate-600 font-bold hover:bg-white'
                             }`}
                             onClick={() => setMode(ps.id, 'scanner')}
                           >
                             Scan
                           </button>
                           <button
-                            className={`px-2 py-1 font-medium transition-colors ${
-                              mode === 'manual' ? 'bg-blue-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'
+                            className={`px-2.5 py-1 rounded-lg transition-colors ${
+                              mode === 'manual' ? 'bg-indigo-600 text-white font-extrabold shadow-sm' : 'text-slate-600 font-bold hover:bg-white'
                             }`}
                             onClick={() => setMode(ps.id, 'manual')}
                           >
@@ -784,12 +790,10 @@ export default function LiveScan() {
                     </td>
 
                     {/* Flags */}
-                    <td className="px-3 py-2.5 max-w-[110px]">
-                      <div className="flex gap-1 flex-wrap">
-                        {flags.length === 0 && isScanned && (
-                          <StatusPill status="OK" />
-                        )}
-                        {flags.map((f) => <FlagBadge key={f} flag={f} />)}
+                    <td className="px-3 py-2.5 w-28 text-right">
+                      <div className="flex gap-1 flex-wrap justify-end">
+                        {flags.length === 0 && isScanned && <FlagPill flag="OK" />}
+                        {flags.map((f) => <FlagPill key={f} flag={f} />)}
                       </div>
                     </td>
                   </tr>
@@ -798,13 +802,15 @@ export default function LiveScan() {
             </tbody>
 
             {scannedCount > 0 && filter === 'all' && !search && (
-              <tfoot className="bg-gray-50 border-t-2 border-gray-200 sticky bottom-0 z-10">
-                <tr>
-                  <td colSpan={8} className="px-4 py-2.5 text-xs font-semibold text-gray-500 text-right">
-                    TOTAL — {scannedCount}/{packStates.length} scanned
+              <tfoot className="sticky bottom-0 z-10 bg-slate-50 border-t-2 border-slate-200">
+                <tr className="border-l-4 border-l-transparent">
+                  <td colSpan={7} className="px-4 py-3 text-[11px] font-extrabold uppercase tracking-wider text-slate-600 text-right tabular-nums">
+                    Total — {scannedCount}/{packStates.length} scanned
                   </td>
-                  <td className="px-3 py-2.5 text-xs font-bold text-right tabular-nums">{totalUnits}</td>
-                  <td className="px-3 py-2.5 text-xs font-bold text-right text-emerald-700 tabular-nums">{fmt(totalAmount)}</td>
+                  <td className="px-3 py-3 text-center">
+                    <span className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 rounded-md text-xs font-extrabold bg-violet-100 text-violet-900 tabular-nums">{totalUnits}</span>
+                  </td>
+                  <td className="px-3 py-3 text-sm font-extrabold text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmt(totalAmount)}</td>
                   <td colSpan={2} />
                 </tr>
               </tfoot>
@@ -813,27 +819,29 @@ export default function LiveScan() {
           </div>
         </div>
 
-        {/* Reconciliation panel (collapsible) */}
-        <div className="flex-shrink-0 flex items-start gap-1">
-          <button
-            onClick={() => setPanelOpen((o) => !o)}
-            className="mt-1 p-1.5 rounded-lg border border-gray-200 bg-white text-gray-400 hover:text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-colors text-xs shadow-sm"
-            title={panelOpen ? 'Hide panel' : 'Show reconciliation'}
-          >
-            {panelOpen ? '›' : '‹'}
-          </button>
-          {panelOpen && (
-            <ReconciliationPanel
-              shift={shift}
-              shiftId={shiftId}
-              isClosed={isClosed}
-              scannedSale={totalAmount}
-              bookSales={bookSales}
-              packs={packOptions}
-              canCommit={true}
-              onCommit={() => navigate(`/shifts/${shiftId}/commit`)}
-            />
-          )}
+        {/* Collapse toggle */}
+        <button
+          onClick={() => setPanelOpen((o) => !o)}
+          className="hidden md:flex w-6 h-10 mt-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-slate-500 hover:text-indigo-700 items-center justify-center shadow-sm shrink-0 transition"
+          title={panelOpen ? 'Hide panel' : 'Show reconciliation'}
+        >
+          <ChevronRight size={14} strokeWidth={2.5} className={`transition-transform ${panelOpen ? '' : 'rotate-180'}`} />
+        </button>
+
+        {/* Reconciliation sidebar. Hidden (not unmounted) when collapsed so
+            unsaved field edits survive; always shown below md, where the
+            toggle is hidden. */}
+        <div className={`w-full md:w-[300px] lg:w-[330px] shrink-0 md:sticky md:top-4 ${panelOpen ? '' : 'md:hidden'}`}>
+          <ReconciliationPanel
+            shift={shift}
+            shiftId={shiftId}
+            isClosed={isClosed}
+            scannedSale={totalAmount}
+            bookSales={bookSales}
+            packs={packOptions}
+            canCommit={true}
+            onCommit={() => navigate(`/shifts/${shiftId}/commit`)}
+          />
         </div>
       </div>
     </div>

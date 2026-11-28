@@ -38,6 +38,12 @@ const CFG = {
   OPERATOR:                 { Icon: null,          label: 'OPERATOR',       cls: 'badge-gray'   },
 }
 
+// Label, icon and tooltip for a status/flag, for pages that render their own pill.
+export function statusMeta(status) {
+  const cfg = CFG[status] || { label: status, Icon: null }
+  return { label: cfg.label, Icon: cfg.Icon, tip: TIPS[status] }
+}
+
 export function Tooltip({ text, children }) {
   if (!text) return children
   return (
