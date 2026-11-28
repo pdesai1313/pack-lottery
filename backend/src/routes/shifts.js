@@ -59,51 +59,6 @@ router.get('/', verifyAccessToken, async (req, res) => {
   }))
 })
 
-// ── Daily summary ─────────────────────────────────────────────────────────────
-
-router.get('/daily', verifyAccessToken, async (req, res) => {
-  const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
-  const dateResult = dateSchema.safeParse(req.query.date)
-  if (!dateResult.success) return res.status(400).json({ error: 'date query param required (YYYY-MM-DD)' })
-
-  const date = dateResult.data
-  const shifts = await prisma.shift.findMany({
-    where: { date },
-    orderBy: { createdAt: 'asc' },
-    include: {
-      packSales: { include: { pack: true } },
-      packStates: { include: { pack: true } },
-    },
-  })
-
-  const packs = await prisma.pack.findMany({ where: { active: true }, orderBy: { packId: 'asc' } })
-
-  const summary = packs.map((pack) => {
-    const row = {
-      packId: pack.packId,
-      gameName: pack.gameName,
-      scannerNumber: pack.scannerNumber,
-      shifts: {},
-    }
-    for (const s of shifts) {
-      const sale = s.packSales.find((ps) => ps.packId === pack.id)
-      const state = s.packStates.find((ps) => ps.packId === pack.id)
-      row.shifts[s.id] = sale
-        ? { unitsSold: sale.unitsSold, amount: sale.amount, startTicket: sale.startTicket, endTicket: sale.endTicket, committed: true, flags: parseFlags(sale.flags) }
-        : state
-        ? { unitsSold: state.computedUnits, amount: state.computedAmount, startTicket: state.startTicket, endTicket: state.endTicket, committed: false, flags: parseFlags(state.flags) }
-        : null
-    }
-    return row
-  })
-
-  res.json({
-    date,
-    shifts: shifts.map((s) => ({ id: s.id, shiftTag: s.shiftTag, status: s.status })),
-    summary,
-  })
-})
-
 // ── Create shift ──────────────────────────────────────────────────────────────
 
 router.post('/', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER']), async (req, res) => {

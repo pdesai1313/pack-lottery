@@ -10,7 +10,6 @@ export const setStartTicket = (shiftId, packId, startTicket) =>
 export const commitShift = (shiftId, packCommits) =>
   api.post(`/shifts/${shiftId}/commit`, { packCommits }).then((r) => r.data)
 export const getExceptions = (shiftId) => api.get(`/shifts/${shiftId}/exceptions`).then((r) => r.data)
-export const getDailySummary = (date) => api.get(`/shifts/daily?date=${date}`).then((r) => r.data)
 export const updateReconciliation = (shiftId, data) =>
   api.put(`/shifts/${shiftId}/reconciliation`, data).then((r) => r.data)
 export const exportCsv = async (shiftId, filename) => {

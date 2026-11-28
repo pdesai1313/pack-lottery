@@ -251,3 +251,68 @@ model AuditLog {
 
   @@map("audit_logs")
 }
+
+// ── Newspapers ────────────────────────────────────────────────────────────────
+// Separate from lottery: nothing here feeds Reports or lottery Over/Short.
+
+// A publication on the standing draw, with its defaults per day type.
+// Opening a day pre-fills each line from the matching template.
+model NewsPublication {
+  id           Int      @id @default(autoincrement())
+  name         String   @unique
+  distributor  String   @default("")
+  active       Boolean  @default(true)
+  sortOrder    Int      @default(0) @map("sort_order")
+
+  weekdayUnits Int      @default(0) @map("weekday_units")
+  weekdayCost  Float    @default(0) @map("weekday_cost")
+  weekdayPrice Float    @default(0) @map("weekday_price")
+  satUnits     Int      @default(0) @map("sat_units")
+  satCost      Float    @default(0) @map("sat_cost")
+  satPrice     Float    @default(0) @map("sat_price")
+  sunUnits     Int      @default(0) @map("sun_units")
+  sunCost      Float    @default(0) @map("sun_cost")
+  sunPrice     Float    @default(0) @map("sun_price")
+
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  lines NewsLine[]
+
+  @@map("news_publications")
+}
+
+// One newspaper sheet per calendar day. mode: EASY | AUDIT.
+model NewsDay {
+  id          Int      @id @default(autoincrement())
+  date        String   @unique
+  mode        String   @default("EASY")
+  createdById Int      @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  lines NewsLine[]
+
+  @@map("news_days")
+}
+
+// One publication on one day. Cost, price and distributor are snapshotted so
+// later schedule edits never rewrite history. returnCount stays null until the
+// end-of-day count; posUnitsSold is only used in AUDIT mode.
+model NewsLine {
+  id            Int     @id @default(autoincrement())
+  dayId         Int     @map("day_id")
+  publicationId Int     @map("publication_id")
+  distributor   String  @default("")
+  unitsReceived Int     @map("units_received")
+  costPerUnit   Float   @map("cost_per_unit")
+  salePrice     Float   @map("sale_price")
+  returnCount   Int?    @map("return_count")
+  posUnitsSold  Int?    @map("pos_units_sold")
+
+  day         NewsDay         @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  publication NewsPublication @relation(fields: [publicationId], references: [id])
+
+  @@unique([dayId, publicationId])
+  @@map("news_lines")
+}

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 const NAV = [
   { label: 'Dashboard', to: '/dashboard', roles: ['ADMIN', 'REVIEWER', 'OPERATOR'] },
   { label: 'Shifts', to: '/shifts', roles: ['ADMIN', 'REVIEWER', 'OPERATOR'] },
-  { label: 'Daily Summary', to: '/daily', roles: ['ADMIN', 'REVIEWER', 'OPERATOR'] },
+  { label: 'Newspapers', to: '/newspapers', roles: ['ADMIN', 'REVIEWER', 'OPERATOR'] },
   { label: 'Packs', to: '/packs', roles: ['ADMIN'] },
   { label: 'Reports', to: '/reports', roles: ['ADMIN', 'REVIEWER'] },
   { label: 'POS',      to: '/pos',      roles: ['ADMIN'] },
@@ -31,7 +31,7 @@ export default function Layout({ children }) {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
+      <header className="bg-white border-b border-gray-200 sticky top-0 z-10 print:hidden">
         <div className="w-full px-6 h-14 flex items-center justify-between">
           <Link to="/shifts" className="font-bold text-blue-600 text-base tracking-tight">
             Pack Lottery
@@ -77,7 +77,7 @@ export default function Layout({ children }) {
         </div>
       </header>
 
-      <main className="flex-1 w-full px-6 py-6">{children}</main>
+      <main className="flex-1 w-full px-6 py-6 print:p-0">{children}</main>
     </div>
   )
 }
