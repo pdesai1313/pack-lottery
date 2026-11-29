@@ -186,6 +186,7 @@ function ActivatedBooks({ rows }) {
   const [onlyMismatch, setOnlyMismatch] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const mismatches = rows.filter((r) => r.matchesBin === false).length
+  const soldWhole = rows.filter((r) => r.soldWhole).length
   const totalValue = rows.reduce((t, r) => t + r.bookValue, 0)
   const visible = onlyMismatch ? rows.filter((r) => r.matchesBin === false) : rows
   const shown = showAll ? visible : visible.slice(0, 10)
@@ -198,13 +199,13 @@ function ActivatedBooks({ rows }) {
           <span className="mt-0.5 p-1.5 rounded-lg bg-indigo-50 text-indigo-600"><BookOpen size={16} strokeWidth={2.5} /></span>
           <div>
             <p className="text-sm font-extrabold text-slate-900">Activated Books</p>
-            <p className="text-[11px] font-semibold text-slate-500">New books opened during a shift, read from the scanned barcode</p>
+            <p className="text-[11px] font-semibold text-slate-500">New books opened in a bin (from the scanned barcode), plus whole books sold over the counter</p>
           </div>
         </div>
         {rows.length > 0 && (
           <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-800 tabular-nums">
-              {rows.length} book{rows.length !== 1 ? 's' : ''} · {fmt(totalValue)} value
+              {rows.length} book{rows.length !== 1 ? 's' : ''}{soldWhole ? ` (${soldWhole} sold whole)` : ''} · {fmt(totalValue)} value
             </span>
             {mismatches > 0 && (
               <button
@@ -248,15 +249,21 @@ function ActivatedBooks({ rows }) {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((r) => (
-                  <tr key={`${r.shiftId}-${r.bin}`} className={`border-b border-slate-100 ${r.matchesBin === false ? 'bg-amber-50/40' : 'hover:bg-slate-50/60'}`}>
+                {shown.map((r, i) => (
+                  <tr key={`${r.shiftId}-${r.bin || 'sold'}-${i}`} className={`border-b border-slate-100 ${r.matchesBin === false ? 'bg-amber-50/40' : 'hover:bg-slate-50/60'}`}>
                     <td className={`px-3 py-2.5 text-xs font-extrabold text-slate-900 tabular-nums whitespace-nowrap border-l-4 ${
                       r.matchesBin === false ? 'border-l-amber-400' : r.matchesBin ? 'border-l-emerald-500' : 'border-l-transparent'
                     }`}>{r.date}</td>
                     <td className="px-3 py-2.5 text-xs font-semibold text-slate-500 whitespace-nowrap">{r.shiftTag}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <p className="text-xs font-extrabold text-slate-900">{r.bin}</p>
-                      {r.binLabel && <p className="text-[10px] font-semibold text-slate-400">{r.binLabel}</p>}
+                      {r.soldWhole ? (
+                        <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-extrabold" title="Whole book sold over the counter — never put in a bin">
+                          Sold whole
+                        </span>
+                      ) : (
+                        <p className="text-xs font-extrabold text-slate-900">{r.bin}</p>
+                      )}
+                      {r.binLabel && <p className="text-[10px] font-semibold text-slate-400">{r.soldWhole ? `recorded via ${r.bin}` : r.binLabel}</p>}
                       {r.replacedDummy && (
                         <span className="inline-block mt-0.5 px-1.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-extrabold" title="This real book replaced an empty-bin dummy">
                           Replaced dummy
@@ -264,9 +271,12 @@ function ActivatedBooks({ rows }) {
                       )}
                     </td>
                     <td className="px-3 py-2.5">
-                      <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-extrabold tabular-nums">{r.gameNumber}</span>
+                      {r.gameNumber
+                        ? <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-extrabold tabular-nums">{r.gameNumber}</span>
+                        : <span className="text-xs font-bold text-slate-300">—</span>}
+                      {r.gameName && <p className="text-[11px] font-semibold text-slate-600 mt-0.5 max-w-[180px] truncate" title={r.gameName}>{r.gameName}</p>}
                     </td>
-                    <td className="px-3 py-2.5 text-xs font-bold text-slate-700 tabular-nums tracking-wide">{r.bookNumber}</td>
+                    <td className="px-3 py-2.5 text-xs font-bold text-slate-700 tabular-nums tracking-wide">{r.bookNumber || <span className="text-slate-300">—</span>}</td>
                     <td className="px-3 py-2.5 text-center"><DenomPill value={r.ticketPrice} /></td>
                     <td className="px-3 py-2.5 text-xs text-right font-semibold text-slate-600 tabular-nums">{r.bookSize}</td>
                     <td className="px-3 py-2.5 text-xs text-right font-extrabold text-slate-900 tabular-nums">{fmt(r.bookValue)}</td>
@@ -452,7 +462,7 @@ export default function Reports() {
             <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Reports</h2>
           </div>
           <p className="text-slate-500 text-xs font-semibold mt-1 ml-[22px]">
-            {tab === 'activated' ? 'New books opened during shifts, from scanned barcodes' : 'Sales and cash reconciliation summary'}
+            {tab === 'activated' ? 'New books opened in bins and whole books sold over the counter' : 'Sales and cash reconciliation summary'}
           </p>
         </div>
         <div className="flex items-center gap-2">

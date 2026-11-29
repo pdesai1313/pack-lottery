@@ -106,14 +106,19 @@ model Shift {
 model ShiftBookSale {
   id          Int      @id @default(autoincrement())
   shiftId     Int      @map("shift_id")
-  packId      Int      @map("pack_id")
+  // Legacy: books recorded by picking a bin. New entries are recorded by game
+  // number (typed, or read from a scanned ticket) and leave packId null.
+  packId      Int?     @map("pack_id")
+  gameNumber  String?  @map("game_number")
+  gameName    String?  @map("game_name")
+  bookNumber  String?  @map("book_number")   // only when a ticket was scanned
   packSize    Int      @map("pack_size")
   ticketValue Float    @map("ticket_value")
   amount      Float
   createdAt   DateTime @default(now()) @map("created_at")
 
   shift Shift @relation(fields: [shiftId], references: [id])
-  pack  Pack  @relation(fields: [packId], references: [id])
+  pack  Pack? @relation(fields: [packId], references: [id])
 
   @@index([shiftId])
   @@map("shift_book_sales")
@@ -325,4 +330,19 @@ model NewsLine {
 
   @@unique([dayId, publicationId])
   @@map("news_lines")
+}
+
+// Instant games the app knows about. Price and book size are properties of the
+// game itself, learned from scanned barcodes (or entered once by a clerk);
+// the name comes from the Mass Lottery portal when available.
+model LotteryGame {
+  gameNumber  String    @id @map("game_number")
+  name        String?
+  ticketPrice Float?    @map("ticket_price")
+  bookSize    Int?      @map("book_size")
+  source      String    @default("barcode")    // barcode | manual | portal
+  nameCheckedAt DateTime? @map("name_checked_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("lottery_games")
 }

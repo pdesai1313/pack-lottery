@@ -5,6 +5,7 @@ const { stringify } = require('csv-stringify/sync')
 const { verifyAccessToken, requireRole } = require('../middleware/auth')
 const { computeDelta, resolveStartTicket, getEffectiveStartTicket, parseFlags, serializeFlags, isErrorFlag, FLAGS } = require('../lib/delta')
 const { audit } = require('../lib/audit')
+const { lookupGame, rememberManual, normaliseGameNumber, isDummy, parseTicketBarcode } = require('../lib/games')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -256,26 +257,44 @@ router.put('/:id/reconciliation', verifyAccessToken, async (req, res) => {
 // A whole book sold over the counter. Amount = book size × ticket price, added
 // to the shift's Instant Sale. Does not touch the slot's scan or ticket chain.
 
+// Recorded by game number — typed, or read from a scanned ticket of the book
+// (which also gives the book number). Price and book size come from the
+// barcode, the game catalog, or — for a never-seen game — the clerk, once.
 router.post('/:id/book-sales', verifyAccessToken, async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
-  const result = z.object({ packId: z.number().int() }).safeParse(req.body)
+  const result = z.object({
+    barcode: z.string().trim().regex(/^\d{13,}$/).optional(),
+    gameNumber: z.string().trim().regex(/^\d{1,3}$/).optional(),
+    ticketPrice: z.number().positive().max(100).optional(),
+    bookSize: z.number().int().positive().max(1000).optional(),
+  }).refine((b) => b.barcode || b.gameNumber, { message: 'Scan a ticket or enter a game number' }).safeParse(req.body)
   if (!result.success) return res.status(400).json({ error: result.error.flatten() })
 
-  const [shift, pack] = await Promise.all([
-    prisma.shift.findUnique({ where: { id: shiftId } }),
-    prisma.pack.findUnique({ where: { id: result.data.packId } }),
-  ])
+  const shift = await prisma.shift.findUnique({ where: { id: shiftId } })
   if (!shift) return res.status(404).json({ error: 'Shift not found' })
   if (shift.status === 'CLOSED') return res.status(409).json({ error: 'Shift is already closed' })
-  if (!pack) return res.status(404).json({ error: 'Pack not found' })
 
-  const amount = parseFloat((pack.packSize * pack.ticketValue).toFixed(2))
+  const body = result.data
+  const bc = body.barcode ? parseTicketBarcode(body.barcode) : null
+  if (bc && isDummy(bc)) return res.status(400).json({ error: 'That is an empty-bin card, not a real book' })
+  const gameNumber = bc ? bc.gameNumber : normaliseGameNumber(body.gameNumber)
+  if (gameNumber === '000') return res.status(400).json({ error: 'Game 000 is the empty-bin card, not a real game' })
+
+  const game = await lookupGame(prisma, gameNumber)
+  const ticketPrice = bc?.ticketPrice || game.ticketPrice || body.ticketPrice
+  const bookSize = bc?.bookSize || game.bookSize || body.bookSize
+  if (!ticketPrice || !bookSize) {
+    return res.status(422).json({ error: `Game ${gameNumber} is new to the app — enter its ticket price and tickets per book`, needsDetails: true, gameNumber })
+  }
+  if (!game.ticketPrice || !game.bookSize) await rememberManual(prisma, gameNumber, ticketPrice, bookSize)
+
+  const amount = parseFloat((bookSize * ticketPrice).toFixed(2))
   const sale = await prisma.shiftBookSale.create({
-    data: { shiftId, packId: pack.id, packSize: pack.packSize, ticketValue: pack.ticketValue, amount },
+    data: { shiftId, gameNumber, gameName: game.name, bookNumber: bc?.bookNumber ?? null, packSize: bookSize, ticketValue: ticketPrice, amount },
     include: { pack: true },
   })
   await audit(prisma, req.user.id, 'CREATE', 'SHIFT', shiftId,
-    `Outstanding sold book ${pack.packId}${pack.gameName ? ` (${pack.gameName})` : ''} $${amount.toFixed(2)} on shift ${shift.date} — ${shift.shiftTag}`)
+    `Outstanding sold book game ${gameNumber}${game.name ? ` (${game.name})` : ''}${bc ? ` book ${bc.bookNumber}` : ''} $${amount.toFixed(2)} on shift ${shift.date} — ${shift.shiftTag}`)
   res.status(201).json(sale)
 })
 
@@ -289,7 +308,7 @@ router.delete('/:id/book-sales/:saleId', verifyAccessToken, async (req, res) => 
 
   await prisma.shiftBookSale.delete({ where: { id: saleId } })
   await audit(prisma, req.user.id, 'DELETE', 'SHIFT', shiftId,
-    `Removed outstanding sold book ${sale.pack.packId} $${sale.amount.toFixed(2)} from shift ${sale.shift.date} — ${sale.shift.shiftTag}`)
+    `Removed outstanding sold book ${sale.pack ? sale.pack.packId : `game ${sale.gameNumber}`} $${sale.amount.toFixed(2)} from shift ${sale.shift.date} — ${sale.shift.shiftTag}`)
   res.json({ status: 'ok' })
 })
 

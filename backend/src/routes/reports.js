@@ -3,6 +3,7 @@ const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken } = require('../middleware/auth')
 const { parseTicketBarcode, isDummy, bookKey } = require('../lib/barcode')
+const { lookupGame } = require('../lib/games')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -82,7 +83,8 @@ router.get('/', verifyAccessToken, async (req, res) => {
   for (const s of shifts) {
     s.instantLines = [
       ...s.packSales.map((sale) => ({ amount: sale.amount, units: sale.unitsSold, pack: sale.pack })),
-      ...s.bookSales.map((b) => ({ amount: b.amount, units: b.packSize, pack: b.pack })),
+      // Game-number entries have no bin: group them by their own name and price.
+      ...s.bookSales.map((b) => ({ amount: b.amount, units: b.packSize, pack: b.pack || { gameName: b.gameName || `Game ${b.gameNumber}`, ticketValue: b.ticketValue } })),
     ]
   }
 
@@ -241,7 +243,42 @@ router.get('/', verifyAccessToken, async (req, res) => {
         })
       }
     }
-    activations.sort((a, b) => (b.date.localeCompare(a.date)) || (b.shiftId - a.shiftId) || a.bin.localeCompare(b.bin))
+
+    // Whole books sold over the counter (Outstanding Sold Book) were activated
+    // at the terminal too, just never put in a bin — list them as "Sold whole".
+    for (const s of shifts) {
+      for (const b of s.bookSales) {
+        activations.push({
+          date: s.date,
+          shiftId: s.id,
+          shiftTag: s.shiftTag,
+          bin: b.pack ? b.pack.packId : null,
+          binLabel: b.pack ? b.pack.gameName : null,
+          gameNumber: b.gameNumber,
+          gameName: b.gameName,
+          bookNumber: b.bookNumber,
+          ticketPrice: b.ticketValue,
+          bookSize: b.packSize,
+          bookValue: b.amount,
+          soldWhole: true,
+          replacedDummy: false,
+          matchesBin: null,
+        })
+      }
+    }
+
+    // Game names: stored catalog first; ask the portal (once, then stored) for
+    // the few it doesn't know yet. A portal outage just leaves the name blank.
+    const nums = [...new Set(activations.map((a) => a.gameNumber).filter(Boolean))]
+    if (nums.length) {
+      const known = Object.fromEntries((await prisma.lotteryGame.findMany({ where: { gameNumber: { in: nums } } })).map((g) => [g.gameNumber, g]))
+      for (const n of nums.filter((n) => !known[n]?.name).slice(0, 15)) {
+        try { known[n] = await lookupGame(prisma, n) } catch { /* portal unavailable */ }
+      }
+      for (const a of activations) if (a.gameNumber && !a.gameName) a.gameName = known[a.gameNumber]?.name || null
+    }
+
+    activations.sort((a, b) => (b.date.localeCompare(a.date)) || (b.shiftId - a.shiftId) || String(a.bin || '~').localeCompare(String(b.bin || '~')))
   }
 
   // ── By game ───────────────────────────────────────────────────────────────

@@ -2,7 +2,7 @@ import { useRef, useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Pencil } from 'lucide-react'
-import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale } from '../api/shifts'
+import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale, lookupGame } from '../api/shifts'
 import { getDummies } from '../api/settings_dummies'
 import { isError } from '../components/FlagBadge'
 import StatusPill, { Tooltip, statusMeta } from '../components/StatusPill'
@@ -151,22 +151,38 @@ function ReconField({ label, value, onChange, onBlur, isClosed, displayValue, em
   )
 }
 
-// Whole books sold over the counter. Amount = book size × ticket price, added
-// to Instant Sale. The chosen pack only supplies game/price/size — its slot's
-// scan is untouched.
-function packLabel(p) {
-  return `${p.packId}${p.gameName ? ` · ${p.gameName}` : ''} · $${p.ticketValue} × ${p.packSize}`
+// Whole books sold over the counter. Entered by game number, or by scanning
+// any ticket from the book (the barcode carries game, book, price and size).
+// Amount = book size × ticket price, added to Instant Sale.
+function bookLabel(b) {
+  if (b.gameNumber) {
+    return `Game ${b.gameNumber}${b.gameName ? ` · ${b.gameName}` : ''} · $${b.ticketValue} × ${b.packSize}${b.bookNumber ? ` · book ${b.bookNumber}` : ''}`
+  }
+  const p = b.pack // entries recorded by bin before game-number entry
+  return p ? `${p.packId}${p.gameName ? ` · ${p.gameName}` : ''} · $${b.ticketValue} × ${b.packSize}` : `$${b.ticketValue} × ${b.packSize}`
 }
 
-function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
+function parseScan(raw) {
+  const b = raw.trim()
+  if (!/^\d{13,}$/.test(b)) return null
+  const n = (x) => (x && /^\d+$/.test(x) ? parseInt(x, 10) : null)
+  return { gameNumber: b.slice(0, 3), bookNumber: b.slice(3, 10), ticketPrice: n(b.slice(13, 15)), bookSize: n(b.slice(15, 18)) }
+}
+
+function OutstandingBooks({ shiftId, bookSales, isClosed }) {
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
+  const [entry, setEntry] = useState('')
+  const [preview, setPreview] = useState(null) // { payload, gameNumber, name, ticketPrice, bookSize, bookNumber, needsDetails }
+  const [manual, setManual] = useState({ price: '', size: '' })
   const [error, setError] = useState('')
+  const [looking, setLooking] = useState(false)
   const refresh = () => qc.invalidateQueries({ queryKey: ['shifts', shiftId, 'packstates'] })
+  const reset = () => { setEntry(''); setPreview(null); setManual({ price: '', size: '' }); setError('') }
 
   const addMutation = useMutation({
-    mutationFn: (packId) => addBookSale(shiftId, packId),
-    onSuccess: () => { setAdding(false); setError(''); refresh() },
+    mutationFn: (payload) => addBookSale(shiftId, payload),
+    onSuccess: () => { setAdding(false); reset(); refresh() },
     onError: (e) => setError(e.response?.data?.error || 'Could not add book'),
   })
   const removeMutation = useMutation({
@@ -175,8 +191,43 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
     onError: (e) => setError(e.response?.data?.error || 'Could not remove book'),
   })
 
+  async function resolve() {
+    const v = entry.trim()
+    setError('')
+    if (!v) return
+    const scan = parseScan(v)
+    if (scan) {
+      if (scan.gameNumber === '000') return setError('That’s an empty-bin card, not a real book.')
+      setLooking(true)
+      const game = await lookupGame(scan.gameNumber).catch(() => null)
+      setLooking(false)
+      const ticketPrice = scan.ticketPrice || game?.ticketPrice
+      const bookSize = scan.bookSize || game?.bookSize
+      return setPreview({ payload: { barcode: v }, gameNumber: scan.gameNumber, bookNumber: scan.bookNumber, name: game?.name, ticketPrice, bookSize, needsDetails: !ticketPrice || !bookSize })
+    }
+    if (!/^\d{1,3}$/.test(v)) return setError('Type a game number (e.g. 521) or scan a ticket from the book.')
+    if (/^0+$/.test(v)) return setError('Game 000 is the empty-bin card, not a real game.')
+    setLooking(true)
+    try {
+      const game = await lookupGame(v)
+      setPreview({ payload: { gameNumber: game.gameNumber }, ...game, needsDetails: !game.ticketPrice || !game.bookSize })
+    } catch (e) {
+      setError(e.response?.data?.error || 'Could not look up that game')
+    } finally { setLooking(false) }
+  }
+
+  function confirm() {
+    if (!preview.needsDetails) return addMutation.mutate(preview.payload)
+    const price = parseFloat(manual.price), size = parseInt(manual.size, 10)
+    if (!(price > 0) || !(size > 0)) return setError('Enter the ticket price and tickets per book.')
+    addMutation.mutate({ gameNumber: preview.gameNumber, ticketPrice: price, bookSize: size })
+  }
+
   if (isClosed && bookSales.length === 0) return null
-  const showPicker = !isClosed && (adding || bookSales.length === 0)
+  const showEntry = !isClosed && (adding || bookSales.length === 0)
+  const previewPrice = preview?.needsDetails ? parseFloat(manual.price) : preview?.ticketPrice
+  const previewSize = preview?.needsDetails ? parseInt(manual.size, 10) : preview?.bookSize
+  const previewAmount = previewPrice > 0 && previewSize > 0 ? previewPrice * previewSize : null
 
   return (
     <div className="pt-1">
@@ -195,9 +246,7 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
 
       {bookSales.map((b) => (
         <div key={b.id} className="flex items-center justify-between gap-2 py-0.5 pl-2">
-          <span className="text-[11px] font-semibold text-slate-500 truncate" title={packLabel(b.pack)}>
-            {b.pack.packId}{b.pack.gameName ? ` · ${b.pack.gameName}` : ''} · ${b.ticketValue} × {b.packSize}
-          </span>
+          <span className="text-[11px] font-semibold text-slate-500 truncate" title={bookLabel(b)}>{bookLabel(b)}</span>
           <span className="flex items-center gap-1 flex-shrink-0">
             <span className="text-xs font-extrabold text-emerald-700 tabular-nums">{fmt(b.amount)}</span>
             {!isClosed && (
@@ -212,22 +261,56 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
         </div>
       ))}
 
-      {showPicker && (
+      {showEntry && !preview && (
         <div className="flex items-center gap-1 pl-2 py-0.5">
-          <select
-            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 tabular-nums focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
-            value=""
-            disabled={addMutation.isPending}
-            onChange={(e) => e.target.value && addMutation.mutate(parseInt(e.target.value, 10))}
-          >
-            <option value="">Select pack…</option>
-            {packs.map((p) => (
-              <option key={p.id} value={p.id}>{packLabel(p)} = {fmt(p.packSize * p.ticketValue)}</option>
-            ))}
-          </select>
+          <input
+            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 tabular-nums placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
+            placeholder="Game # or scan a ticket…"
+            value={entry}
+            autoFocus={adding}
+            onChange={(e) => { setEntry(e.target.value); setError('') }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); resolve() } }}
+          />
+          <button onClick={resolve} disabled={!entry.trim() || looking}
+            className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 disabled:opacity-40">
+            {looking ? '…' : 'Find'}
+          </button>
           {adding && (
-            <button className="text-slate-400 hover:text-slate-600 text-xs px-1" onClick={() => setAdding(false)} title="Cancel">✕</button>
+            <button className="text-slate-400 hover:text-slate-600 text-xs px-1" onClick={() => { setAdding(false); reset() }} title="Cancel">✕</button>
           )}
+        </div>
+      )}
+
+      {preview && (
+        <div className="ml-2 my-1 p-2 rounded-xl border border-emerald-200 bg-emerald-50/60">
+          <p className="text-xs font-extrabold text-slate-900">
+            Game {preview.gameNumber}{preview.name ? ` · ${preview.name}` : ''}
+          </p>
+          {preview.bookNumber && <p className="text-[10px] font-semibold text-slate-500 tabular-nums">Book {preview.bookNumber}</p>}
+          {preview.needsDetails ? (
+            <div className="mt-1.5">
+              <p className="text-[10px] font-bold text-amber-800 mb-1">
+                {preview.portalError ? 'Lottery portal unreachable right now' : 'Not found on the lottery portal'} — enter it once and the app will remember it.
+              </p>
+              <div className="flex items-center gap-1">
+                <span className="text-[11px] font-bold text-slate-500">$</span>
+                <input type="number" min="0" step="1" placeholder="Price" value={manual.price} onChange={(e) => setManual((m) => ({ ...m, price: e.target.value }))}
+                  className="w-16 px-1.5 py-1 rounded-lg border border-slate-200 text-xs font-bold tabular-nums focus:outline-none focus:border-blue-600" />
+                <span className="text-[11px] font-bold text-slate-500">×</span>
+                <input type="number" min="1" step="1" placeholder="Tickets" value={manual.size} onChange={(e) => setManual((m) => ({ ...m, size: e.target.value }))}
+                  className="w-20 px-1.5 py-1 rounded-lg border border-slate-200 text-xs font-bold tabular-nums focus:outline-none focus:border-blue-600" />
+              </div>
+            </div>
+          ) : (
+            <p className="text-[11px] font-semibold text-slate-600 tabular-nums">${preview.ticketPrice} × {preview.bookSize} tickets</p>
+          )}
+          <div className="flex items-center justify-between gap-2 mt-2">
+            <button onClick={reset} className="text-[11px] font-bold text-slate-500 hover:text-slate-800">Back</button>
+            <button onClick={confirm} disabled={addMutation.isPending || (preview.needsDetails && !previewAmount)}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-40 tabular-nums">
+              Add {previewAmount ? fmt(previewAmount) : ''}
+            </button>
+          </div>
         </div>
       )}
 
@@ -236,7 +319,7 @@ function OutstandingBooks({ shiftId, bookSales, packs, isClosed }) {
   )
 }
 
-function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales, packs, onCommit, canCommit }) {
+function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales, onCommit, canCommit }) {
   const qc = useQueryClient()
   const bookTotal   = bookSales.reduce((s, b) => s + b.amount, 0)
   const instantSale = scannedSale + bookTotal
@@ -312,7 +395,7 @@ function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales,
               isClosed={isClosed}
               displayValue={fmt(toNum(fields.onlineSale))}
             />
-            <OutstandingBooks shiftId={shiftId} bookSales={bookSales} packs={packs} isClosed={isClosed} />
+            <OutstandingBooks shiftId={shiftId} bookSales={bookSales} isClosed={isClosed} />
           </div>
         </div>
 
@@ -423,7 +506,13 @@ export default function LiveScan() {
   useEffect(() => {
     if (!packStates.length) return
     const first = packStates.find((ps) => ps.endTicket == null && ps.status !== 'CLOSED')
-    if (first) setTimeout(() => inputRefs.current[first.id]?.focus(), 100)
+    // Only take focus if the clerk hasn't already clicked into another field —
+    // otherwise typing (e.g. a game number) would land in a bin's scan box.
+    if (first) setTimeout(() => {
+      const el = document.activeElement
+      if (el && el !== document.body && ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName)) return
+      inputRefs.current[first.id]?.focus()
+    }, 100)
   }, [shift?.id])
 
   const scanMutation = useMutation({
@@ -506,7 +595,6 @@ export default function LiveScan() {
   const totalAmount = packStates.reduce((s, ps) => s + (ps.computedAmount || 0), 0)
   const bookSales   = shift.bookSales || []
   const bookTotal   = bookSales.reduce((s, b) => s + b.amount, 0)
-  const packOptions = packStates.map((ps) => ps.pack)
   const errorCount = packStates.filter((ps) => (ps.flags || []).some(isError)).length
 
   const counts = {
@@ -855,7 +943,6 @@ export default function LiveScan() {
             isClosed={isClosed}
             scannedSale={totalAmount}
             bookSales={bookSales}
-            packs={packOptions}
             canCommit={true}
             onCommit={() => navigate(`/shifts/${shiftId}/commit`)}
           />

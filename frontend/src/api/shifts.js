@@ -24,7 +24,9 @@ export const exportCsv = async (shiftId, filename) => {
 export const deleteShift = (shiftId) => api.delete(`/shifts/${shiftId}`).then((r) => r.data)
 export const reopenShift = (shiftId, newDate) =>
   api.post(`/shifts/${shiftId}/reopen`, newDate ? { newDate } : {}).then((r) => r.data)
-export const addBookSale = (shiftId, packId) =>
-  api.post(`/shifts/${shiftId}/book-sales`, { packId }).then((r) => r.data)
+// payload: { barcode } or { gameNumber, ticketPrice?, bookSize? }
+export const addBookSale = (shiftId, payload) =>
+  api.post(`/shifts/${shiftId}/book-sales`, payload).then((r) => r.data)
+export const lookupGame = (gameNumber) => api.get(`/games/${gameNumber}`).then((r) => r.data)
 export const removeBookSale = (shiftId, saleId) =>
   api.delete(`/shifts/${shiftId}/book-sales/${saleId}`).then((r) => r.data)

@@ -330,6 +330,77 @@ async function fetchInvoiceWeeks(session, endDate) {
   return parseInvoice(body, endDate)
 }
 
+// ── Instant game catalog ─────────────────────────────────────────────────────
+// GET /rs/instant/game/list?search=559 — the portal's Instant Games page.
+// Same session, CSRF and object-key pattern as the invoice call.
+const GAME_LIST_URL = `${BASE}/rs/instant/game/list`
+
+async function fetchInstantGames(session, search, { activeOnly = true } = {}) {
+  const q = new URLSearchParams({ search: String(search), orderBy: 'gameName', sort: 'asc', page: '0', pageSize: '20' })
+  if (activeOnly) q.set('gameStatusType', '1')
+  const res = await portalGet(session, `${GAME_LIST_URL}?${q}`, 'instant.instantGames', `${BASE}/app/instant/instant-games`)
+  const text = await res.text()
+  if (looksBlocked(text)) {
+    throw new LotteryError(`The lottery portal blocked the game lookup (HTTP ${res.status}, bot protection).`, 502, text.slice(0, 200))
+  }
+  let body
+  try { body = JSON.parse(text) } catch {
+    throw new LotteryError(`Game list: portal returned a non-JSON response (HTTP ${res.status})`, 502, text.slice(0, 200))
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new LotteryError(body?.httpResponse?.description || `Lottery session rejected (HTTP ${res.status})`, 401)
+  }
+  if (!res.ok) throw new LotteryError(body?.httpResponse?.description || `Game list request failed (HTTP ${res.status})`, 502)
+  return body
+}
+
+// The response shape was not available when this was written, so the parser
+// looks for the first array of game-like objects and reads each field from
+// the common names the portal uses. Confirm with GET /api/games/:n/portal.
+const FIELD = {
+  gameNumber: ['gameNumber', 'gameNo', 'gameNbr', 'gameId', 'gameCode', 'number', 'id'],
+  name: ['gameName', 'name', 'title', 'gameTitle', 'description'],
+  ticketPrice: ['ticketPrice', 'price', 'ticketValue', 'priceAmount', 'denomination', 'pricePoint', 'ticketCost'],
+  bookSize: ['ticketsPerPack', 'ticketsPerBook', 'packSize', 'bookSize', 'ticketsPerPackCount', 'packQuantity', 'ticketCount', 'ticketsInPack', 'packTicketCount'],
+}
+
+function findGameArray(node, depth = 0) {
+  if (Array.isArray(node)) return node.length && typeof node[0] === 'object' ? node : null
+  if (!node || typeof node !== 'object' || depth > 3) return null
+  for (const v of Object.values(node)) {
+    const found = findGameArray(v, depth + 1)
+    if (found) return found
+  }
+  return null
+}
+
+function pick(obj, names) {
+  const lower = Object.fromEntries(Object.entries(obj).map(([k, v]) => [k.toLowerCase(), v]))
+  for (const n of names) {
+    const v = lower[n.toLowerCase()]
+    if (v !== undefined && v !== null && v !== '') return v
+  }
+  return null
+}
+const toNumber = (v) => {
+  if (v == null) return null
+  const n = typeof v === 'number' ? v : parseFloat(String(v).replace(/[^0-9.]/g, ''))
+  return Number.isFinite(n) ? n : null
+}
+
+function parseGameList(body) {
+  const rows = findGameArray(body) || []
+  return rows.map((r) => {
+    const num = toNumber(pick(r, FIELD.gameNumber))
+    return {
+      gameNumber: num != null ? String(Math.trunc(num)).padStart(3, '0') : null,
+      name: pick(r, FIELD.name) != null ? String(pick(r, FIELD.name)).trim() : null,
+      ticketPrice: toNumber(pick(r, FIELD.ticketPrice)),
+      bookSize: toNumber(pick(r, FIELD.bookSize)),
+    }
+  }).filter((g) => g.gameNumber)
+}
+
 // Unauthenticated reachability probe. A deliberately invalid login should
 // come back as the portal's own JSON rejection; an HTML page instead means a
 // bot-protection layer intercepted the request before it reached the
@@ -417,6 +488,8 @@ async function diagnose(prisma) {
 }
 
 module.exports = {
+  fetchInstantGames,
+  parseGameList,
   login,
   getSession,
   diagnose,
