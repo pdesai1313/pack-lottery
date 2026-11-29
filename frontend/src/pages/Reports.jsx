@@ -1,5 +1,6 @@
 import { Fragment, useState, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { ChevronRight, ArrowDownUp, Search, AlertTriangle, BookOpen, CheckCircle2 } from 'lucide-react'
 import { getReport } from '../api/reports'
 
@@ -308,6 +309,10 @@ const DAY_FILTERS = [
 
 export default function Reports() {
   const [period, setPeriod] = useState('month')
+  // Tab lives in the URL (/reports?tab=activated) so it survives reloads and links.
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'activated' ? 'activated' : 'sales'
+  const setTab = (t) => setParams(t === 'activated' ? { tab: 'activated' } : {}, { replace: true })
   const [expanded, setExpanded] = useState({})
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
@@ -441,10 +446,12 @@ export default function Reports() {
             <span className="w-3 h-7 rounded-full bg-gradient-to-b from-blue-600 to-indigo-600" />
             <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Reports</h2>
           </div>
-          <p className="text-slate-500 text-xs font-semibold mt-1 ml-[22px]">Sales and cash reconciliation summary</p>
+          <p className="text-slate-500 text-xs font-semibold mt-1 ml-[22px]">
+            {tab === 'activated' ? 'New books opened during shifts, from scanned barcodes' : 'Sales and cash reconciliation summary'}
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          {s && (
+          {s && tab === 'sales' && (
             <button
               onClick={() => setShowAtm(!atmVisible)}
               className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold tabular-nums transition-colors ${
@@ -455,12 +462,35 @@ export default function Reports() {
               ATM: {fmt(s.atm)}
             </button>
           )}
-          {data && dates && (
+          {data && dates && tab === 'sales' && (
             <button className="btn-secondary btn-sm font-bold" onClick={() => exportCsv(data, dates.from, dates.to)}>
               ↓ CSV
             </button>
           )}
         </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-1 border-b border-slate-200 mb-4" role="tablist">
+        {[
+          { key: 'sales', label: 'Sales & Reconciliation' },
+          { key: 'activated', label: 'Activated Books', count: data?.activations?.length },
+        ].map((t) => (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={tab === t.key}
+            onClick={() => setTab(t.key)}
+            className={`flex items-center gap-2 px-4 py-2.5 -mb-px border-b-2 text-sm transition-colors ${
+              tab === t.key ? 'border-blue-600 text-blue-700 font-extrabold' : 'border-transparent text-slate-500 font-bold hover:text-slate-800 hover:border-slate-300'
+            }`}
+          >
+            {t.label}
+            {t.count > 0 && (
+              <span className={`px-1.5 rounded-md text-[11px] font-extrabold tabular-nums ${tab === t.key ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'}`}>{t.count}</span>
+            )}
+          </button>
+        ))}
       </div>
 
       {/* Period selector */}
@@ -491,7 +521,14 @@ export default function Reports() {
       {!dates && <p className="text-slate-400 text-sm">Select a date range to view the report.</p>}
       {dates && isLoading && <p className="text-slate-400 text-sm">Loading…</p>}
 
-      {s && (
+      {s && tab === 'activated' && (
+        <>
+          <ActivatedBooks rows={data.activations || []} />
+          {isFetching && <p className="text-slate-400 text-xs mt-4">Refreshing…</p>}
+        </>
+      )}
+
+      {s && tab === 'sales' && (
         <>
           {/* ── KPI cards ──────────────────────────────────────────────────── */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 mb-6 items-stretch">
@@ -801,8 +838,6 @@ export default function Reports() {
               </div>
             )}
           </div>
-
-          <ActivatedBooks rows={data.activations || []} />
 
           {/* ── By game type + revenue mix ──────────────────────────────────── */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-start">
