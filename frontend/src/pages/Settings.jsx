@@ -3,6 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getSettings, updateSettings } from '../api/settings'
 import { getUsers, createUser, updateUser } from '../api/users'
 import { getLotterySettings, updateLotterySettings, testLotteryConnection } from '../api/lottery'
+import { Link } from 'react-router-dom'
+import { getDummies, saveDummyBooks } from '../api/settings_dummies'
 
 function SettingsPanel() {
   const qc = useQueryClient()
@@ -30,6 +32,88 @@ function SettingsPanel() {
           {saved ? '✓ Saved' : 'Save'}
         </button>
       </div>
+    </div>
+  )
+}
+
+// Empty-bin dummies. Game-000 cards (printable) are recognised automatically;
+// dummies cut from real tickets are registered here by scanning them once.
+function DummyBarcodesPanel() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['dummies'], queryFn: getDummies })
+  const [scan, setScan] = useState('')
+  const [label, setLabel] = useState('')
+  const [msg, setMsg] = useState(null) // { ok, text }
+  const registered = data?.registered || []
+
+  const save = useMutation({
+    mutationFn: (list) => saveDummyBooks(list),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['dummies'] }),
+    onError: () => setMsg({ ok: false, text: 'Save failed — check connection' }),
+  })
+
+  function add() {
+    const digits = scan.trim()
+    if (!/^\d{13,}$/.test(digits)) return setMsg({ ok: false, text: 'That doesn’t look like a ticket barcode — scan the card into this box.' })
+    const key = digits.slice(0, 10)
+    if (key.startsWith('000')) return setMsg({ ok: true, text: 'Game 000 cards are already recognised — no need to register.' })
+    if (registered.some((d) => d.key === key)) return setMsg({ ok: true, text: 'This dummy is already registered.' })
+    save.mutate([...registered, { key, label: label.trim() }], {
+      onSuccess: () => { setScan(''); setLabel(''); setMsg({ ok: true, text: `Registered game ${key.slice(0, 3)} · book ${key.slice(3)}.` }) },
+    })
+  }
+
+  return (
+    <div className="card mb-6">
+      <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
+        <div>
+          <h3 className="font-medium">Empty-bin dummy barcodes</h3>
+          <p className="text-gray-400 text-xs mt-0.5 max-w-xl">
+            Scanned into bins that have no book. Dummies never count as activated books, and a real book replacing one is still caught.
+          </p>
+        </div>
+        <Link to="/dummy-barcodes" className="btn-primary btn-sm">Open printable sheet</Link>
+      </div>
+
+      <p className="text-xs font-semibold text-gray-600 mb-1.5">Printable cards (game 000) — recognised automatically</p>
+      <div className="flex flex-wrap gap-1.5 mb-4">
+        {(data?.builtIn || []).map((d) => (
+          <span key={d.code} className="px-2 py-1 rounded-lg bg-gray-100 text-xs font-semibold text-gray-700">
+            {d.bins} · ends {d.endNumber}
+          </span>
+        ))}
+      </div>
+
+      <p className="text-xs font-semibold text-gray-600 mb-1.5">Your own dummy cards (cut from real tickets)</p>
+      {registered.length === 0 ? (
+        <p className="text-xs text-gray-400 mb-2">None registered yet.</p>
+      ) : (
+        <ul className="mb-2 divide-y divide-gray-100 border border-gray-100 rounded-lg">
+          {registered.map((d) => (
+            <li key={d.key} className="flex items-center justify-between px-3 py-1.5 text-xs">
+              <span>
+                <span className="font-semibold text-gray-800 tabular-nums">Game {d.key.slice(0, 3)} · book {d.key.slice(3)}</span>
+                {d.label && <span className="text-gray-500"> — {d.label}</span>}
+              </span>
+              <button onClick={() => save.mutate(registered.filter((x) => x.key !== d.key))}
+                className="text-gray-400 hover:text-red-600 px-1" title="Remove">✕</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-end gap-2 flex-wrap">
+        <div className="flex-1 min-w-[220px]">
+          <label className="label">Scan a dummy card</label>
+          <input className="input" value={scan} placeholder="Scan barcode here…" onChange={(e) => setScan(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }} />
+        </div>
+        <div className="w-56">
+          <label className="label">Label (optional)</label>
+          <input className="input" value={label} placeholder="e.g. $10 / $20 bins" onChange={(e) => setLabel(e.target.value)} />
+        </div>
+        <button className="btn-secondary btn-sm" onClick={add} disabled={!scan.trim() || save.isPending}>Register</button>
+      </div>
+      {msg && <p className={`text-xs mt-2 ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</p>}
     </div>
   )
 }
@@ -325,6 +409,7 @@ export default function Settings() {
     <div>
       <h2 className="text-lg font-semibold mb-4">Settings &amp; Users</h2>
       <SettingsPanel />
+      <DummyBarcodesPanel />
       <PosSettingsPanel />
       <LotterySettingsPanel />
       <UsersPanel />

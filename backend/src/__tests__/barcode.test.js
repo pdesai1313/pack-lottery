@@ -37,3 +37,21 @@ describe('sending the full barcode keeps shift math identical', () => {
     expect(extractTicketNumber('99').rawBarcode).toBeNull()
   })
 })
+
+describe('empty-bin dummies', () => {
+  const { DUMMY_BARCODES, isDummy, bookKey } = require('../lib/barcode')
+  test('four printable dummies end at each book size’s top ticket', () => {
+    expect(DUMMY_BARCODES.map((d) => [parseTicketBarcode(d.code).ticketNumber, d.code.length])).toEqual([[49, 29], [99, 29], [149, 29], [199, 29]])
+  })
+  test('game 000 is always a dummy; real games only when registered', () => {
+    const real = parseTicketBarcode('52100773510991010080000000078')
+    expect(isDummy(parseTicketBarcode(DUMMY_BARCODES[1].code))).toBe(true)
+    expect(isDummy(real)).toBe(false)
+    expect(isDummy(real, ['5210077351'])).toBe(true)
+    expect(bookKey(real)).toBe('5210077351')
+  })
+  test('a dummy gives the same ticket number to shift math as any barcode', () => {
+    expect(extractTicketNumber(DUMMY_BARCODES[0].code).ticketNumber).toBe(49)
+    expect(extractTicketNumber(DUMMY_BARCODES[3].code).ticketNumber).toBe(199)
+  })
+})

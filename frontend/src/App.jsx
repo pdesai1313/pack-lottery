@@ -17,6 +17,7 @@ import Dashboard from './pages/Dashboard'
 import PosImport from './pages/PosImport'
 import LotteryCommission from './pages/LotteryCommission'
 import Newspapers from './pages/Newspapers'
+import DummyBarcodes from './pages/DummyBarcodes'
 
 function AuthRedirect() {
   const { user, isLoading } = useAuth()
@@ -38,6 +39,7 @@ export default function App() {
       <Route path="/shifts/:id/commit" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><CommitShift /></Layout></ProtectedRoute>} />
       <Route path="/shifts/:id/exceptions" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><Exceptions /></Layout></ProtectedRoute>} />
       <Route path="/packs" element={<ProtectedRoute roles={['ADMIN']}><Layout><PackManagement /></Layout></ProtectedRoute>} />
+      <Route path="/dummy-barcodes" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><DummyBarcodes /></Layout></ProtectedRoute>} />
       <Route path="/settings" element={<ProtectedRoute roles={['ADMIN']}><Layout><Settings /></Layout></ProtectedRoute>} />
       <Route path="/reports" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><Reports /></Layout></ProtectedRoute>} />
       <Route path="/audit" element={<ProtectedRoute roles={['ADMIN']}><Layout><AuditLog /></Layout></ProtectedRoute>} />

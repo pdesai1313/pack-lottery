@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Pencil } from 'lucide-react'
 import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale } from '../api/shifts'
+import { getDummies } from '../api/settings_dummies'
 import { isError } from '../components/FlagBadge'
 import StatusPill, { Tooltip, statusMeta } from '../components/StatusPill'
 import { useAuth } from '../context/AuthContext'
@@ -409,6 +410,15 @@ export default function LiveScan() {
 
   const packStates = shift?.packStates || []
 
+  // Empty-bin dummies get a tag so the clerk sees the card was recognised.
+  // Display only — the scan's ticket number feeds the shift as usual.
+  const { data: dummies } = useQuery({ queryKey: ['dummies'], queryFn: getDummies, staleTime: 300000 })
+  const dummyKeys = new Set((dummies?.registered || []).map((d) => d.key))
+  const isDummyScan = (raw) => {
+    const b = (raw || '').trim()
+    return /^\d{13,}$/.test(b) && (b.startsWith('000') || dummyKeys.has(b.slice(0, 10)))
+  }
+
   // Focus first unscanned input when shift loads
   useEffect(() => {
     if (!packStates.length) return
@@ -795,6 +805,10 @@ export default function LiveScan() {
                     {/* Flags */}
                     <td className="px-3 py-2.5 w-28 text-right">
                       <div className="flex gap-1 flex-wrap justify-end">
+                        {isDummyScan(ps.rawBarcode) && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap bg-slate-100 text-slate-600 border-slate-300"
+                            title="Empty-bin dummy card — not a real book">Dummy</span>
+                        )}
                         {flags.length === 0 && isScanned && <FlagPill flag="OK" />}
                         {flags.map((f) => <FlagPill key={f} flag={f} />)}
                       </div>

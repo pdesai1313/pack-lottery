@@ -2,7 +2,7 @@ const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken } = require('../middleware/auth')
-const { parseTicketBarcode } = require('../lib/barcode')
+const { parseTicketBarcode, isDummy, bookKey } = require('../lib/barcode')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -177,40 +177,69 @@ router.get('/', verifyAccessToken, async (req, res) => {
   })
 
   // ── Activated books ───────────────────────────────────────────────────────
-  // A book was activated in a shift when its committed end ticket is above
-  // its start (tickets count down, so the number jumped up into a new book) —
-  // and only when that end ticket came from a scanned barcode. Typed numbers
-  // are ignored (agreed 2026-11-28). Read-only: shift math is untouched.
+  // A real (non-dummy) book is recorded as activated in a committed shift when
+  // its end ticket was scanned from a barcode — typed numbers never count —
+  // and either:
+  //   • the ticket number jumped up (tickets count down, so up = new book), or
+  //   • the scanned book differs from the last book scanned in that bin, which
+  //     catches a real book replacing an empty-bin dummy without any jump.
+  // Dummy scans (game 000 or registered in Settings) are never activations.
+  // Read-only: shift math is untouched. Rules agreed 2026-11-28/29.
   const activations = []
-  const wrapped = shifts.flatMap((s) => s.packSales.filter((sale) => sale.endTicket > sale.startTicket).map((sale) => ({ s, sale })))
-  if (wrapped.length) {
-    const states = await prisma.packState.findMany({
-      where: { shiftId: { in: [...new Set(wrapped.map((w) => w.s.id))] }, rawBarcode: { not: null } },
-      select: { shiftId: true, packId: true, rawBarcode: true },
+  if (shifts.length) {
+    const settingsRow = await prisma.appSettings.findUnique({ where: { id: 1 }, select: { dummyBooks: true } })
+    let registered = []
+    try { registered = JSON.parse(settingsRow?.dummyBooks || '[]').map((d) => d.key) } catch { registered = [] }
+
+    // Every committed barcode scan up to the period end, oldest first, so each
+    // scan can be compared with the bin's previous one (which may predate the
+    // period). Barcodes are only stored from 2026-11-28, so this stays small.
+    const scans = await prisma.packState.findMany({
+      where: { rawBarcode: { not: null }, shift: { status: 'CLOSED', date: { lte: to } } },
+      select: { shiftId: true, packId: true, rawBarcode: true, shift: { select: { date: true, createdAt: true } } },
     })
-    const barcodeOf = new Map(states.map((st) => [`${st.shiftId}:${st.packId}`, st.rawBarcode]))
-    for (const { s, sale } of wrapped) {
-      const bc = parseTicketBarcode(barcodeOf.get(`${s.id}:${sale.packId}`))
-      if (!bc || bc.ticketNumber !== sale.endTicket) continue // not scanned, or scan doesn't match what was committed
-      const price = bc.ticketPrice ?? sale.pack.ticketValue
-      const size = bc.bookSize ?? sale.pack.packSize
-      activations.push({
-        date: s.date,
-        shiftId: s.id,
-        shiftTag: s.shiftTag,
-        bin: sale.pack.packId,
-        binLabel: sale.pack.gameName,
-        gameNumber: bc.gameNumber,
-        bookNumber: bc.bookNumber,
-        ticketPrice: price,
-        bookSize: size,
-        bookValue: parseFloat((price * size).toFixed(2)),
-        binPrice: sale.pack.ticketValue,
-        binSize: sale.pack.packSize,
-        // null = barcode too short to tell
-        matchesBin: bc.ticketPrice == null || bc.bookSize == null ? null
-          : bc.ticketPrice === sale.pack.ticketValue && bc.bookSize === sale.pack.packSize,
-      })
+    scans.sort((a, b) => a.shift.date.localeCompare(b.shift.date) || (a.shift.createdAt - b.shift.createdAt))
+    const prevScan = new Map()   // "shiftId:packId" → previous barcode in that bin
+    const lastInBin = new Map()
+    const scanAt = new Map()
+    for (const sc of scans) {
+      const k = `${sc.shiftId}:${sc.packId}`
+      prevScan.set(k, lastInBin.get(sc.packId) || null)
+      lastInBin.set(sc.packId, sc.rawBarcode)
+      scanAt.set(k, sc.rawBarcode)
+    }
+
+    for (const s of shifts) {
+      for (const sale of s.packSales) {
+        const k = `${s.id}:${sale.packId}`
+        const bc = parseTicketBarcode(scanAt.get(k))
+        if (!bc || bc.ticketNumber !== sale.endTicket) continue  // not scanned, or scan ≠ what was committed
+        if (isDummy(bc, registered)) continue
+        const prev = parseTicketBarcode(prevScan.get(k))
+        const jumped = sale.endTicket > sale.startTicket
+        const bookChanged = !!prev && bookKey(prev) !== bookKey(bc)
+        if (!jumped && !bookChanged) continue
+        const price = bc.ticketPrice ?? sale.pack.ticketValue
+        const size = bc.bookSize ?? sale.pack.packSize
+        activations.push({
+          date: s.date,
+          shiftId: s.id,
+          shiftTag: s.shiftTag,
+          bin: sale.pack.packId,
+          binLabel: sale.pack.gameName,
+          gameNumber: bc.gameNumber,
+          bookNumber: bc.bookNumber,
+          ticketPrice: price,
+          bookSize: size,
+          bookValue: parseFloat((price * size).toFixed(2)),
+          binPrice: sale.pack.ticketValue,
+          binSize: sale.pack.packSize,
+          replacedDummy: !!prev && isDummy(prev, registered),
+          // null = barcode too short to tell
+          matchesBin: bc.ticketPrice == null || bc.bookSize == null ? null
+            : bc.ticketPrice === sale.pack.ticketValue && bc.bookSize === sale.pack.packSize,
+        })
+      }
     }
     activations.sort((a, b) => (b.date.localeCompare(a.date)) || (b.shiftId - a.shiftId) || a.bin.localeCompare(b.bin))
   }

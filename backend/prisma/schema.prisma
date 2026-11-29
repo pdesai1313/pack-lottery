@@ -166,6 +166,11 @@ model AppSettings {
   posApiToken      String   @default("") @map("pos_api_token")
   posStoreId       String   @default("") @map("pos_store_id")
 
+  // Empty-bin dummy barcodes cut from real tickets, registered so they never
+  // count as activated books. JSON: [{ key: "GGGBBBBBBB", label }].
+  // Game-000 dummies are recognised without registering.
+  dummyBooks       String   @default("[]") @map("dummy_books")
+
   // Mass Lottery (gemr.masslottery.com) portal credentials.
   // Password is AES-256-GCM encrypted at rest — see src/lib/crypto.js.
   lotteryUsername       String    @default("") @map("lottery_username")

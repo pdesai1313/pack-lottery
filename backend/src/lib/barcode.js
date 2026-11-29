@@ -25,3 +25,36 @@ function parseTicketBarcode(raw) {
 }
 
 module.exports = { parseTicketBarcode }
+
+// ── Empty-bin dummy barcodes ─────────────────────────────────────────────────
+// An empty bin is scanned with a dummy so the shift still records an end
+// ticket. Dummies never count as activated books. Two kinds are recognised:
+//   • game 000 — the four printable dummies below (one per book size), whose
+//     ticket number is the top ticket of that size, same as the store's
+//     existing dummies, so shift math is unchanged;
+//   • barcodes registered in Settings (game + book), for dummies cut from
+//     real tickets.
+const DUMMY_GAME = '000'
+
+function dummyCode(n, top, size) {
+  return `${DUMMY_GAME}${String(n).padStart(7, '0')}${String(top).padStart(3, '0')}00${String(size).padStart(3, '0')}00000000000`
+}
+
+const DUMMY_BARCODES = [
+  { code: dummyCode(1, 49, 50),   endNumber: 49,  bookSize: 50,  bins: '$50 and $30' },
+  { code: dummyCode(2, 99, 100),  endNumber: 99,  bookSize: 100, bins: '$10 and $20' },
+  { code: dummyCode(3, 149, 150), endNumber: 149, bookSize: 150, bins: '$1, $5 and $2 Cashword' },
+  { code: dummyCode(4, 199, 200), endNumber: 199, bookSize: 200, bins: '$2 non-Cashword' },
+]
+
+// Game + book identifies a physical book (or dummy card).
+const bookKey = (bc) => (bc ? `${bc.gameNumber}${bc.bookNumber}` : null)
+
+function isDummy(bc, registeredKeys = []) {
+  if (!bc) return false
+  return bc.gameNumber === DUMMY_GAME || registeredKeys.includes(bookKey(bc))
+}
+
+module.exports.DUMMY_BARCODES = DUMMY_BARCODES
+module.exports.isDummy = isDummy
+module.exports.bookKey = bookKey

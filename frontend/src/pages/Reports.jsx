@@ -257,6 +257,11 @@ function ActivatedBooks({ rows }) {
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <p className="text-xs font-extrabold text-slate-900">{r.bin}</p>
                       {r.binLabel && <p className="text-[10px] font-semibold text-slate-400">{r.binLabel}</p>}
+                      {r.replacedDummy && (
+                        <span className="inline-block mt-0.5 px-1.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-extrabold" title="This real book replaced an empty-bin dummy">
+                          Replaced dummy
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
                       <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-extrabold tabular-nums">{r.gameNumber}</span>
