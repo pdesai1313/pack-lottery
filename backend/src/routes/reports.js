@@ -2,6 +2,7 @@ const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken } = require('../middleware/auth')
+const { parseTicketBarcode } = require('../lib/barcode')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -175,6 +176,45 @@ router.get('/', verifyAccessToken, async (req, res) => {
     }
   })
 
+  // ── Activated books ───────────────────────────────────────────────────────
+  // A book was activated in a shift when its committed end ticket is above
+  // its start (tickets count down, so the number jumped up into a new book) —
+  // and only when that end ticket came from a scanned barcode. Typed numbers
+  // are ignored (agreed 2026-11-28). Read-only: shift math is untouched.
+  const activations = []
+  const wrapped = shifts.flatMap((s) => s.packSales.filter((sale) => sale.endTicket > sale.startTicket).map((sale) => ({ s, sale })))
+  if (wrapped.length) {
+    const states = await prisma.packState.findMany({
+      where: { shiftId: { in: [...new Set(wrapped.map((w) => w.s.id))] }, rawBarcode: { not: null } },
+      select: { shiftId: true, packId: true, rawBarcode: true },
+    })
+    const barcodeOf = new Map(states.map((st) => [`${st.shiftId}:${st.packId}`, st.rawBarcode]))
+    for (const { s, sale } of wrapped) {
+      const bc = parseTicketBarcode(barcodeOf.get(`${s.id}:${sale.packId}`))
+      if (!bc || bc.ticketNumber !== sale.endTicket) continue // not scanned, or scan doesn't match what was committed
+      const price = bc.ticketPrice ?? sale.pack.ticketValue
+      const size = bc.bookSize ?? sale.pack.packSize
+      activations.push({
+        date: s.date,
+        shiftId: s.id,
+        shiftTag: s.shiftTag,
+        bin: sale.pack.packId,
+        binLabel: sale.pack.gameName,
+        gameNumber: bc.gameNumber,
+        bookNumber: bc.bookNumber,
+        ticketPrice: price,
+        bookSize: size,
+        bookValue: parseFloat((price * size).toFixed(2)),
+        binPrice: sale.pack.ticketValue,
+        binSize: sale.pack.packSize,
+        // null = barcode too short to tell
+        matchesBin: bc.ticketPrice == null || bc.bookSize == null ? null
+          : bc.ticketPrice === sale.pack.ticketValue && bc.bookSize === sale.pack.packSize,
+      })
+    }
+    activations.sort((a, b) => (b.date.localeCompare(a.date)) || (b.shiftId - a.shiftId) || a.bin.localeCompare(b.bin))
+  }
+
   // ── By game ───────────────────────────────────────────────────────────────
   const gameMap = {}
   for (const s of shifts) {
@@ -210,6 +250,7 @@ router.get('/', verifyAccessToken, async (req, res) => {
     },
     byDay,
     byGame,
+    activations,
   })
 })
 

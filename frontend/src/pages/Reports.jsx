@@ -1,6 +1,6 @@
 import { Fragment, useState, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, ArrowDownUp, Search, AlertTriangle } from 'lucide-react'
+import { ChevronRight, ArrowDownUp, Search, AlertTriangle, BookOpen, CheckCircle2 } from 'lucide-react'
 import { getReport } from '../api/reports'
 
 // Negative amounts read "-$66.00", never "$-66.00".
@@ -175,6 +175,127 @@ function KpiCard({ accent, label, badge, children }) {
 const Badge = ({ cls, children }) => (
   <span className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full tabular-nums whitespace-nowrap ${cls}`}>{children}</span>
 )
+
+// ── Activated books ───────────────────────────────────────────────────────────
+// New books opened during a shift, as detected from scanned barcodes. The bin
+// check compares the book's own price/size (from its barcode) with the bin's
+// setup — information only; shift math always uses the bin's setup.
+
+function ActivatedBooks({ rows }) {
+  const [onlyMismatch, setOnlyMismatch] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const mismatches = rows.filter((r) => r.matchesBin === false).length
+  const totalValue = rows.reduce((t, r) => t + r.bookValue, 0)
+  const visible = onlyMismatch ? rows.filter((r) => r.matchesBin === false) : rows
+  const shown = showAll ? visible : visible.slice(0, 10)
+  const th = 'px-3 py-3 text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap'
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden mb-5">
+      <div className="flex items-start justify-between gap-3 flex-wrap px-4 py-3 border-b border-slate-100">
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 p-1.5 rounded-lg bg-indigo-50 text-indigo-600"><BookOpen size={16} strokeWidth={2.5} /></span>
+          <div>
+            <p className="text-sm font-extrabold text-slate-900">Activated Books</p>
+            <p className="text-[11px] font-semibold text-slate-500">New books opened during a shift, read from the scanned barcode</p>
+          </div>
+        </div>
+        {rows.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-800 tabular-nums">
+              {rows.length} book{rows.length !== 1 ? 's' : ''} · {fmt(totalValue)} value
+            </span>
+            {mismatches > 0 && (
+              <button
+                onClick={() => setOnlyMismatch((v) => !v)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-extrabold tabular-nums transition-colors ${
+                  onlyMismatch ? 'bg-amber-500 border-amber-500 text-white' : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                }`}
+                title={onlyMismatch ? 'Show all activated books' : 'Show only books that don’t match their bin'}
+              >
+                <AlertTriangle size={12} strokeWidth={2.5} />
+                {mismatches === 1 ? '1 doesn’t match its bin' : `${mismatches} don’t match their bin`}{onlyMismatch ? ' ✕' : ''}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="px-6 py-10 text-center">
+          <p className="text-sm font-extrabold text-slate-700">No books activated in this period</p>
+          <p className="text-xs font-semibold text-slate-500 mt-1 max-w-md mx-auto">
+            When a clerk scans the barcode of a newly opened book during a shift, it appears here once the shift is committed.
+            Ticket numbers typed by hand aren’t counted.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gradient-to-r from-slate-100 via-indigo-50/60 to-slate-100 border-b-2 border-slate-200 text-slate-700">
+                <tr>
+                  <th className={`${th} text-left border-l-4 border-l-transparent`}>Date</th>
+                  <th className={`${th} text-left`}>Shift</th>
+                  <th className={`${th} text-left`}>Bin</th>
+                  <th className={`${th} text-left`}>Game</th>
+                  <th className={`${th} text-left`}>Book #</th>
+                  <th className={`${th} text-center`}>Price</th>
+                  <th className={`${th} text-right`}>Book size</th>
+                  <th className={`${th} text-right`}>Book value</th>
+                  <th className={`${th} text-left`}>Bin check</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((r) => (
+                  <tr key={`${r.shiftId}-${r.bin}`} className={`border-b border-slate-100 ${r.matchesBin === false ? 'bg-amber-50/40' : 'hover:bg-slate-50/60'}`}>
+                    <td className={`px-3 py-2.5 text-xs font-extrabold text-slate-900 tabular-nums whitespace-nowrap border-l-4 ${
+                      r.matchesBin === false ? 'border-l-amber-400' : r.matchesBin ? 'border-l-emerald-500' : 'border-l-transparent'
+                    }`}>{r.date}</td>
+                    <td className="px-3 py-2.5 text-xs font-semibold text-slate-500 whitespace-nowrap">{r.shiftTag}</td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <p className="text-xs font-extrabold text-slate-900">{r.bin}</p>
+                      {r.binLabel && <p className="text-[10px] font-semibold text-slate-400">{r.binLabel}</p>}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-extrabold tabular-nums">{r.gameNumber}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs font-bold text-slate-700 tabular-nums tracking-wide">{r.bookNumber}</td>
+                    <td className="px-3 py-2.5 text-center"><DenomPill value={r.ticketPrice} /></td>
+                    <td className="px-3 py-2.5 text-xs text-right font-semibold text-slate-600 tabular-nums">{r.bookSize}</td>
+                    <td className="px-3 py-2.5 text-xs text-right font-extrabold text-slate-900 tabular-nums">{fmt(r.bookValue)}</td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      {r.matchesBin === true ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
+                          <CheckCircle2 size={11} strokeWidth={2.5} /> Matches bin
+                        </span>
+                      ) : r.matchesBin === false ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold"
+                          title="The book's price or size differs from this bin's setup. Shift totals use the bin's setup — check the bin on the Packs page.">
+                          <AlertTriangle size={11} strokeWidth={2.5} />
+                          Bin is ${Number(r.binPrice).toFixed(0)} × {r.binSize}
+                        </span>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-300">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {visible.length > 10 && (
+            <div className="px-4 py-2.5 border-t border-slate-100 text-center">
+              <button onClick={() => setShowAll((v) => !v)} className="text-xs font-bold text-blue-700 hover:text-blue-900">
+                {showAll ? 'Show fewer' : `Show all ${visible.length}`}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -680,6 +801,8 @@ export default function Reports() {
               </div>
             )}
           </div>
+
+          <ActivatedBooks rows={data.activations || []} />
 
           {/* ── By game type + revenue mix ──────────────────────────────────── */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-start">

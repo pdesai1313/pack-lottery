@@ -444,7 +444,10 @@ export default function LiveScan() {
     const val = rawValue.trim()
     if (!val) return
     const mode = getMode(ps.id)
-    const ticket = (mode === 'scanner' && isBarcode(val)) ? extractFromBarcode(val) : val
+    // A scanned barcode goes to the server whole: it extracts the same 3-digit
+    // ticket number (identical shift math) and keeps the barcode, which is how
+    // activated books get their game and book number. Typed numbers go as-is.
+    const ticket = val
     // Clear input and advance focus immediately — don't wait for the API response.
     // This is the fix for the race condition: the next barcode scanned will land in
     // the correct (next) input because focus has already moved.
