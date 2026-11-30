@@ -346,3 +346,40 @@ model LotteryGame {
 
   @@map("lottery_games")
 }
+
+// ── Bank deposits ─────────────────────────────────────────────────────────────
+// Weeks run Sunday–Saturday; weekStart is the Sunday (YYYY-MM-DD). Each week
+// has a grocery deposit (POS cash on hand) and a lottery deposit (lottery
+// actual cash on hand minus ATM money set aside that week). Amounts are
+// derived live; only the user's actions are stored here.
+
+// Cash set aside from lottery cash to load the ATM. Belongs to the week that
+// contains `date` (chosen by the admin); fedDate is set when the ATM is loaded.
+model AtmFeed {
+  id          Int      @id @default(autoincrement())
+  weekStart   String   @map("week_start")
+  date        String
+  amount      Float
+  fedDate     String?  @map("fed_date")
+  createdById Int      @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([weekStart])
+  @@map("atm_feeds")
+}
+
+// "We deposited this week's money" — kind GROCERY | LOTTERY. amountAtMark is
+// the scheduled amount when it was marked, so later data changes can be shown.
+model BankDeposit {
+  id           Int      @id @default(autoincrement())
+  weekStart    String   @map("week_start")
+  kind         String
+  depositedOn  String   @map("deposited_on")
+  amountAtMark Float    @map("amount_at_mark")
+  markedById   Int      @map("marked_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([weekStart, kind])
+  @@map("bank_deposits")
+}

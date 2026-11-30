@@ -37,10 +37,11 @@ const ENTITY_LABEL = {
   PACK:    'Pack',
   GROCERY: 'Grocery',
   NEWS:    'Newspaper',
+  DEPOSIT: 'Bank deposit',
   USER:    'User',
 }
 
-const ENTITIES = ['SHIFT', 'PACK', 'NEWS', 'GROCERY', 'USER']
+const ENTITIES = ['SHIFT', 'PACK', 'NEWS', 'DEPOSIT', 'GROCERY', 'USER']
 const ACTIONS  = ['CREATE', 'UPDATE', 'DELETE', 'COMMIT']
 
 function ActionBadge({ action }) {

@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { ChevronRight, ArrowDownUp, Search, AlertTriangle, BookOpen, CheckCircle2 } from 'lucide-react'
 import { getReport } from '../api/reports'
+import BankDeposits from '../components/BankDeposits'
+import { useAuth } from '../context/AuthContext'
 
 // Negative amounts read "-$66.00", never "$-66.00".
 function fmt(n) {
@@ -326,8 +328,11 @@ export default function Reports() {
   const [period, setPeriod] = useState('month')
   // Tab lives in the URL (/reports?tab=activated) so it survives reloads and links.
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') === 'activated' ? 'activated' : 'sales'
-  const setTab = (t) => setParams(t === 'activated' ? { tab: 'activated' } : {}, { replace: true })
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'ADMIN'
+  const requested = params.get('tab')
+  const tab = requested === 'activated' ? 'activated' : requested === 'deposits' && isAdmin ? 'deposits' : 'sales'
+  const setTab = (t) => setParams(t === 'sales' ? {} : { tab: t }, { replace: true })
   const [expanded, setExpanded] = useState({})
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
@@ -462,7 +467,9 @@ export default function Reports() {
             <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Reports</h2>
           </div>
           <p className="text-slate-500 text-xs font-semibold mt-1 ml-[22px]">
-            {tab === 'activated' ? 'New books opened in bins and whole books sold over the counter' : 'Sales and cash reconciliation summary'}
+            {tab === 'activated' ? 'New books opened in bins and whole books sold over the counter'
+              : tab === 'deposits' ? 'Weekly grocery and lottery bank deposits'
+              : 'Sales and cash reconciliation summary'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -490,6 +497,7 @@ export default function Reports() {
         {[
           { key: 'sales', label: 'Sales & Reconciliation' },
           { key: 'activated', label: 'Activated Books', count: data?.activations?.length },
+          ...(isAdmin ? [{ key: 'deposits', label: 'Bank Deposits' }] : []),
         ].map((t) => (
           <button
             key={t.key}
@@ -508,6 +516,9 @@ export default function Reports() {
         ))}
       </div>
 
+      {tab === 'deposits' && <BankDeposits />}
+
+      {tab !== 'deposits' && <>
       {/* Period selector */}
       <div className="flex flex-wrap gap-0.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90 w-fit mb-4">
         {periods.map((p) => (
@@ -533,8 +544,10 @@ export default function Reports() {
         </div>
       )}
 
-      {!dates && <p className="text-slate-400 text-sm">Select a date range to view the report.</p>}
-      {dates && isLoading && <p className="text-slate-400 text-sm">Loading…</p>}
+      </>}
+
+      {tab !== 'deposits' && !dates && <p className="text-slate-400 text-sm">Select a date range to view the report.</p>}
+      {tab !== 'deposits' && dates && isLoading && <p className="text-slate-400 text-sm">Loading…</p>}
 
       {s && tab === 'activated' && (
         <>
