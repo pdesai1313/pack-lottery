@@ -19,7 +19,7 @@ const prisma = new PrismaClient()
 const admin = [verifyAccessToken, requireRole('ADMIN')]
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
-const FIRST_WEEK = '2026-11-22' // first Sunday shown (week Nov 22–28)
+const FIRST_WEEK = '2026-11-08' // first Sunday shown (week Nov 8–14)
 
 function shiftDate(date, days) {
   const d = new Date(`${date}T00:00:00Z`)
