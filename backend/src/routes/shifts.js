@@ -6,6 +6,7 @@ const { verifyAccessToken, requireRole } = require('../middleware/auth')
 const { computeDelta, resolveStartTicket, getEffectiveStartTicket, parseFlags, serializeFlags, isErrorFlag, FLAGS } = require('../lib/delta')
 const { audit } = require('../lib/audit')
 const { lookupGame, rememberManual, normaliseGameNumber, isDummy, parseTicketBarcode } = require('../lib/games')
+const { settlementsFor, keyOf } = require('../lib/settlements')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -145,7 +146,15 @@ router.get('/:id/packstates', verifyAccessToken, async (req, res) => {
     }
   }
 
-  res.json(formatShift(shift))
+  // Settlement status of the book scanned in each bin (stored once fetched).
+  const out = formatShift(shift)
+  const scanned = out.packStates.map((ps) => parseTicketBarcode(ps.rawBarcode))
+  const settled = await settlementsFor(prisma, scanned.filter(Boolean))
+  out.packStates = out.packStates.map((ps, i) => ({
+    ...ps,
+    settlement: scanned[i] ? settled[keyOf(scanned[i].gameNumber, scanned[i].bookNumber)] || null : null,
+  }))
+  res.json(out)
 })
 
 // ── Scan endpoint ─────────────────────────────────────────────────────────────

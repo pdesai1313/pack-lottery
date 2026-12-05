@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router-dom'
 import { ChevronRight, ArrowDownUp, Search, AlertTriangle, BookOpen, CheckCircle2 } from 'lucide-react'
 import { getReport } from '../api/reports'
 import BankDeposits from '../components/BankDeposits'
+import InstantSettlement from '../components/InstantSettlement'
+import useSettlementSync from '../hooks/useSettlementSync'
 import { useAuth } from '../context/AuthContext'
 
 // Negative amounts read "-$66.00", never "$-66.00".
@@ -186,11 +188,15 @@ const Badge = ({ cls, children }) => (
 
 function ActivatedBooks({ rows }) {
   const [onlyMismatch, setOnlyMismatch] = useState(false)
+  const [settleFilter, setSettleFilter] = useState('all') // all | settled | open
   const [showAll, setShowAll] = useState(false)
+  const settledCount = rows.filter((r) => r.settlement).length
   const mismatches = rows.filter((r) => r.matchesBin === false).length
   const soldWhole = rows.filter((r) => r.soldWhole).length
   const totalValue = rows.reduce((t, r) => t + r.bookValue, 0)
-  const visible = onlyMismatch ? rows.filter((r) => r.matchesBin === false) : rows
+  const visible = rows
+    .filter((r) => !onlyMismatch || r.matchesBin === false)
+    .filter((r) => settleFilter === 'all' || (settleFilter === 'settled' ? r.settlement : !r.settlement))
   const shown = showAll ? visible : visible.slice(0, 10)
   const th = 'px-3 py-3 text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap'
 
@@ -209,6 +215,14 @@ function ActivatedBooks({ rows }) {
             <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-800 tabular-nums">
               {rows.length} book{rows.length !== 1 ? 's' : ''}{soldWhole ? ` (${soldWhole} sold whole)` : ''} · {fmt(totalValue)} value
             </span>
+            <div className="flex gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/90 text-[11px]">
+              {[['all', 'All'], ['settled', `Settled ${settledCount}`], ['open', `Not settled ${rows.length - settledCount}`]].map(([k, l]) => (
+                <button key={k} onClick={() => setSettleFilter(k)}
+                  className={`px-2.5 py-1 rounded-md tabular-nums ${settleFilter === k ? (k === 'settled' ? 'bg-teal-600 text-white font-extrabold' : 'bg-white text-slate-900 font-extrabold shadow-sm') : 'text-slate-600 font-bold hover:bg-white/60'}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
             {mismatches > 0 && (
               <button
                 onClick={() => setOnlyMismatch((v) => !v)}
@@ -247,14 +261,17 @@ function ActivatedBooks({ rows }) {
                   <th className={`${th} text-center`}>Price</th>
                   <th className={`${th} text-right`}>Book size</th>
                   <th className={`${th} text-right`}>Book value</th>
+                  <th className={`${th} text-left`}>Settlement</th>
                   <th className={`${th} text-left`}>Bin check</th>
                 </tr>
               </thead>
               <tbody>
                 {shown.map((r, i) => (
-                  <tr key={`${r.shiftId}-${r.bin || 'sold'}-${i}`} className={`border-b border-slate-100 ${r.matchesBin === false ? 'bg-amber-50/40' : 'hover:bg-slate-50/60'}`}>
+                  <tr key={`${r.shiftId}-${r.bin || 'sold'}-${i}`} className={`border-b border-slate-100 ${
+                    r.matchesBin === false ? 'bg-amber-50/40' : r.settlement ? 'bg-teal-50/70 hover:bg-teal-50' : 'hover:bg-slate-50/60'
+                  }`}>
                     <td className={`px-3 py-2.5 text-xs font-extrabold text-slate-900 tabular-nums whitespace-nowrap border-l-4 ${
-                      r.matchesBin === false ? 'border-l-amber-400' : r.matchesBin ? 'border-l-emerald-500' : 'border-l-transparent'
+                      r.matchesBin === false ? 'border-l-amber-400' : r.settlement ? 'border-l-teal-500' : r.matchesBin ? 'border-l-emerald-500' : 'border-l-transparent'
                     }`}>{r.date}</td>
                     <td className="px-3 py-2.5 text-xs font-semibold text-slate-500 whitespace-nowrap">{r.shiftTag}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
@@ -282,6 +299,20 @@ function ActivatedBooks({ rows }) {
                     <td className="px-3 py-2.5 text-center"><DenomPill value={r.ticketPrice} /></td>
                     <td className="px-3 py-2.5 text-xs text-right font-semibold text-slate-600 tabular-nums">{r.bookSize}</td>
                     <td className="px-3 py-2.5 text-xs text-right font-extrabold text-slate-900 tabular-nums">{fmt(r.bookValue)}</td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      {r.settlement ? (
+                        <div title={`${r.settlement.reason}\nPack value ${fmt(r.settlement.packValue)} · commission ${fmt(r.settlement.commission)}`}>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-extrabold">
+                            <CheckCircle2 size={11} strokeWidth={2.5} /> Settled {r.settlement.settleDate.slice(5).replace('-', '/')}
+                          </span>
+                          <p className="text-[10px] font-semibold text-teal-700/80 mt-0.5">{r.settlement.reason} · {fmt(r.settlement.commission)} comm.</p>
+                        </div>
+                      ) : r.bookNumber ? (
+                        <span className="text-[11px] font-bold text-slate-400" title="Settlements are published every Sunday">Not yet</span>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-300" title="No book number recorded, so it can't be matched">—</span>
+                      )}
+                    </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       {r.matchesBin === true ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
@@ -331,7 +362,9 @@ export default function Reports() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'ADMIN'
   const requested = params.get('tab')
-  const tab = requested === 'activated' ? 'activated' : requested === 'deposits' && isAdmin ? 'deposits' : 'sales'
+  const tab = requested === 'activated' ? 'activated' : requested === 'settlement' ? 'settlement' : requested === 'deposits' && isAdmin ? 'deposits' : 'sales'
+  useSettlementSync([['reports'], ['settlements']])
+  const standalone = tab === 'deposits' || tab === 'settlement' // tabs with their own period controls
   const setTab = (t) => setParams(t === 'sales' ? {} : { tab: t }, { replace: true })
   const [expanded, setExpanded] = useState({})
   const [customFrom, setCustomFrom] = useState('')
@@ -469,6 +502,7 @@ export default function Reports() {
           <p className="text-slate-500 text-xs font-semibold mt-1 ml-[22px]">
             {tab === 'activated' ? 'New books opened in bins and whole books sold over the counter'
               : tab === 'deposits' ? 'Weekly grocery and lottery bank deposits'
+              : tab === 'settlement' ? 'Books the lottery has settled, and settled stock still in the bins'
               : 'Sales and cash reconciliation summary'}
           </p>
         </div>
@@ -497,6 +531,7 @@ export default function Reports() {
         {[
           { key: 'sales', label: 'Sales & Reconciliation' },
           { key: 'activated', label: 'Activated Books', count: data?.activations?.length },
+          { key: 'settlement', label: 'Instant Settlement' },
           ...(isAdmin ? [{ key: 'deposits', label: 'Bank Deposits' }] : []),
         ].map((t) => (
           <button
@@ -517,8 +552,9 @@ export default function Reports() {
       </div>
 
       {tab === 'deposits' && <BankDeposits />}
+      {tab === 'settlement' && <InstantSettlement />}
 
-      {tab !== 'deposits' && <>
+      {!standalone && <>
       {/* Period selector */}
       <div className="flex flex-wrap gap-0.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90 w-fit mb-4">
         {periods.map((p) => (
@@ -546,8 +582,8 @@ export default function Reports() {
 
       </>}
 
-      {tab !== 'deposits' && !dates && <p className="text-slate-400 text-sm">Select a date range to view the report.</p>}
-      {tab !== 'deposits' && dates && isLoading && <p className="text-slate-400 text-sm">Loading…</p>}
+      {!standalone && !dates && <p className="text-slate-400 text-sm">Select a date range to view the report.</p>}
+      {!standalone && dates && isLoading && <p className="text-slate-400 text-sm">Loading…</p>}
 
       {s && tab === 'activated' && (
         <>

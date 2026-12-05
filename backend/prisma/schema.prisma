@@ -383,3 +383,35 @@ model BankDeposit {
   @@unique([weekStart, kind])
   @@map("bank_deposits")
 }
+
+// ── Instant settlements ───────────────────────────────────────────────────────
+// Books the Mass Lottery settled (billed in full: pack value − commission),
+// fetched weekly from the portal's settled-packs report. Settling is not the
+// same as selling out — a settled book can still be on sale in a bin.
+// Matched to scanned books by game + book number (barcode digits 1–3, 4–10).
+model SettledPack {
+  id          Int      @id @default(autoincrement())
+  gameNumber  String   @map("game_number")   // "433"
+  packNumber  String   @map("pack_number")   // "0392205", padded like the barcode
+  weekEnd     String   @map("week_end")      // Saturday of the report week
+  settleDate  String   @map("settle_date")
+  gameName    String   @map("game_name")
+  pricePoint  Float    @map("price_point")
+  packValue   Float    @map("pack_value")
+  commission  Float
+  reason      String
+  fetchedAt   DateTime @default(now()) @map("fetched_at")
+
+  @@unique([gameNumber, packNumber])
+  @@index([weekEnd])
+  @@map("settled_packs")
+}
+
+// Which report weeks have been fetched, including weeks with no settlements.
+model SettlementWeek {
+  weekEnd   String   @id @map("week_end")
+  count     Int
+  fetchedAt DateTime @map("fetched_at")
+
+  @@map("settlement_weeks")
+}

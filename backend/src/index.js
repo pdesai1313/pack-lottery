@@ -17,6 +17,7 @@ const lotteryRoutes = require('./routes/lottery')
 const newsRoutes    = require('./routes/news')
 const gamesRoutes   = require('./routes/games')
 const depositRoutes = require('./routes/deposits')
+const settlementRoutes = require('./routes/settlements')
 
 const app = express()
 const prisma = new PrismaClient()
@@ -40,6 +41,7 @@ app.use('/api/lottery', lotteryRoutes)
 app.use('/api/news',    newsRoutes)
 app.use('/api/games',   gamesRoutes)
 app.use('/api/deposits', depositRoutes)
+app.use('/api/settlements', settlementRoutes)
 
 app.use((err, req, res, next) => {
   console.error(err)

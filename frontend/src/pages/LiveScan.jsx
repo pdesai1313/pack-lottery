@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Pencil } from 'lucide-react'
 import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale, lookupGame } from '../api/shifts'
 import { getDummies } from '../api/settings_dummies'
+import useSettlementSync from '../hooks/useSettlementSync'
 import { isError } from '../components/FlagBadge'
 import StatusPill, { Tooltip, statusMeta } from '../components/StatusPill'
 import { useAuth } from '../context/AuthContext'
@@ -16,6 +17,8 @@ function extractFromBarcode(raw) {
 function isBarcode(raw) { return raw.trim().length >= 13 }
 function fmt(n) { return n != null ? `$${Number(n).toFixed(2)}` : '—' }
 function toNum(v) { return v === '' || v == null ? null : parseFloat(v) }
+const shortDate = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+const settlementTip = (s) => `${s.gameName} · book ${s.packNumber}\n${s.reason}\nPack value ${fmt(s.packValue)} · commission ${fmt(s.commission)}`
 
 // ── KPI pill ──────────────────────────────────────────────────────────────────
 
@@ -496,6 +499,7 @@ export default function LiveScan() {
   // Empty-bin dummies get a tag so the clerk sees the card was recognised.
   // Display only — the scan's ticket number feeds the shift as usual.
   const { data: dummies } = useQuery({ queryKey: ['dummies'], queryFn: getDummies, staleTime: 300000 })
+  useSettlementSync([['shifts', shiftId, 'packstates']])
   const dummyKeys = new Set((dummies?.registered || []).map((d) => d.key))
   const isDummyScan = (raw) => {
     const b = (raw || '').trim()
@@ -670,7 +674,8 @@ export default function LiveScan() {
             <thead className="sticky top-0 z-20 bg-gradient-to-r from-slate-100 via-indigo-50/60 to-slate-100 border-b-2 border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
               <tr className="border-l-4 border-l-transparent">
                 <th className={`${th} w-10 text-center`}>#</th>
-                <th className={`${th} min-w-[130px] text-left`}>Pack</th>
+                <th className={`${th} w-[120px] text-left`}>Pack</th>
+                <th className={`${th} min-w-[150px] text-left`}>Settlement</th>
                 <th className={`${th} w-14 text-center`}>Size</th>
                 <th className={`${th} w-[72px] text-center`}>Price</th>
                 <th className={`${th} w-[72px] text-center`}>Start</th>
@@ -686,7 +691,7 @@ export default function LiveScan() {
             <tbody className="divide-y divide-slate-100">
               {visiblePackStates.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="text-center text-slate-400 text-sm font-semibold py-12">
+                  <td colSpan={12} className="text-center text-slate-400 text-sm font-semibold py-12">
                     No packs match this filter.
                   </td>
                 </tr>
@@ -709,6 +714,7 @@ export default function LiveScan() {
                 const rowCls = isActive ? 'border-l-blue-500 bg-blue-100/70'
                   : hasError            ? 'border-l-rose-500 bg-rose-50/75 hover:bg-rose-50'
                   : hasWarning          ? 'border-l-amber-400 bg-amber-50/35 hover:bg-amber-50/60'
+                  : ps.settlement       ? 'border-l-teal-600 bg-teal-100/60 hover:bg-teal-100'
                   : isScanned           ? 'border-l-emerald-500 bg-emerald-50/40 hover:bg-emerald-50/70'
                   : 'border-l-transparent bg-white hover:bg-blue-50/35'
 
@@ -729,11 +735,25 @@ export default function LiveScan() {
                     </td>
 
                     {/* Pack */}
-                    <td className="px-3 py-2.5 min-w-[130px]">
+                    <td className="px-3 py-2.5 w-[120px]">
                       <p className="text-sm font-extrabold text-slate-900 tracking-tight whitespace-nowrap tabular-nums">{ps.pack.packId}</p>
                       <p className="text-[11px] font-semibold text-slate-500 mt-0.5 whitespace-nowrap">
                         {ps.pack.gameName || `$${ps.pack.ticketValue.toFixed(0)} Pack`}
                       </p>
+                    </td>
+
+                    {/* Settlement: the book scanned in this bin, settled (billed) by the lottery */}
+                    <td className="px-3 py-2.5 min-w-[150px]">
+                      {ps.settlement ? (
+                        <div title={settlementTip(ps.settlement)}>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-extrabold whitespace-nowrap">
+                            ✓ Settled {shortDate(ps.settlement.settleDate)}
+                          </span>
+                          <p className="text-[10px] font-semibold text-teal-700/80 mt-0.5 whitespace-nowrap">{ps.settlement.reason}</p>
+                        </div>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-300">—</span>
+                      )}
                     </td>
 
                     {/* Size */}
@@ -909,7 +929,7 @@ export default function LiveScan() {
             {scannedCount > 0 && filter === 'all' && !search && (
               <tfoot className="sticky bottom-0 z-10 bg-slate-50 border-t-2 border-slate-200">
                 <tr className="border-l-4 border-l-transparent">
-                  <td colSpan={7} className="px-4 py-3 text-[11px] font-extrabold uppercase tracking-wider text-slate-600 text-right tabular-nums">
+                  <td colSpan={8} className="px-4 py-3 text-[11px] font-extrabold uppercase tracking-wider text-slate-600 text-right tabular-nums">
                     Total — {scannedCount}/{packStates.length} scanned
                   </td>
                   <td className="px-3 py-3 text-center">

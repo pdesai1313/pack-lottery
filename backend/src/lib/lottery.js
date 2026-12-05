@@ -401,6 +401,61 @@ function parseGameList(body) {
   }).filter((g) => g.gameNumber)
 }
 
+// ── Settled packs ────────────────────────────────────────────────────────────
+// GET /rs/instant/settled-packs/detail?weekEndDate=…&locationId=… — the
+// portal's Settled Packs page. Response (verified 2026-12-05):
+//   { count, rows: [{ settleDate, gameNumber, gameName, packNumber,
+//                     pricePoint, packValue, commission, reason, … }] }
+// Paged; the caller walks pages until `count` rows are collected.
+const SETTLED_URL = `${BASE}/rs/instant/settled-packs/detail`
+const SETTLED_PAGE_SIZE = 50
+
+async function fetchSettledPage(session, weekEndDate, page) {
+  const q = new URLSearchParams({
+    weekEndDate, chainId: '0', locationId: String(session.locationId),
+    orderBy: 'settleDate', sort: 'desc', page: String(page), pageSize: String(SETTLED_PAGE_SIZE),
+  })
+  const res = await portalGet(session, `${SETTLED_URL}?${q}`, 'instant.settledPacks', `${BASE}/app/instant/settled-packs`)
+  const text = await res.text()
+  if (looksBlocked(text)) {
+    throw new LotteryError(`The lottery portal blocked the settlement request (HTTP ${res.status}, bot protection).`, 502, text.slice(0, 200))
+  }
+  let body
+  try { body = JSON.parse(text) } catch {
+    throw new LotteryError(`Settled packs: portal returned a non-JSON response (HTTP ${res.status})`, 502, text.slice(0, 200))
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new LotteryError(body?.httpResponse?.description || `Lottery session rejected (HTTP ${res.status})`, 401)
+  }
+  if (!res.ok) throw new LotteryError(body?.httpResponse?.description || `Settled packs request failed (HTTP ${res.status})`, 502)
+  return { count: Number(body.count) || 0, rows: Array.isArray(body.rows) ? body.rows : [] }
+}
+
+// All settled packs for one report week, every page.
+async function fetchSettledPacks(session, weekEndDate) {
+  const all = []
+  let count = 0
+  for (let page = 0; page < 40; page++) {
+    const r = await fetchSettledPage(session, weekEndDate, page)
+    count = r.count
+    all.push(...r.rows)
+    if (r.rows.length < SETTLED_PAGE_SIZE || all.length >= count) break
+  }
+  if (all.length < count) {
+    throw new LotteryError(`Settled packs: portal reported ${count} books but only ${all.length} came back`, 502)
+  }
+  return all.map((r) => ({
+    gameNumber: String(Math.trunc(Number(r.gameNumber))).padStart(3, '0'),
+    packNumber: String(Math.trunc(Number(r.packNumber))).padStart(7, '0'),
+    settleDate: String(r.settleDate || weekEndDate).slice(0, 10),
+    gameName: String(r.gameName || '').trim(),
+    pricePoint: Number(r.pricePoint) || 0,
+    packValue: Number(r.packValue) || 0,
+    commission: Number(r.commission) || 0,
+    reason: String(r.reason || '').trim(),
+  }))
+}
+
 // Unauthenticated reachability probe. A deliberately invalid login should
 // come back as the portal's own JSON rejection; an HTML page instead means a
 // bot-protection layer intercepted the request before it reached the
@@ -488,6 +543,7 @@ async function diagnose(prisma) {
 }
 
 module.exports = {
+  fetchSettledPacks,
   fetchInstantGames,
   parseGameList,
   login,

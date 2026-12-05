@@ -4,6 +4,7 @@ const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken } = require('../middleware/auth')
 const { parseTicketBarcode, isDummy, bookKey } = require('../lib/barcode')
 const { lookupGame } = require('../lib/games')
+const { settlementsFor, keyOf } = require('../lib/settlements')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -277,6 +278,10 @@ router.get('/', verifyAccessToken, async (req, res) => {
       }
       for (const a of activations) if (a.gameNumber && !a.gameName) a.gameName = known[a.gameNumber]?.name || null
     }
+
+    // Settlement status (fetched weekly from the portal, stored once settled).
+    const settled = await settlementsFor(prisma, activations)
+    for (const a of activations) a.settlement = a.gameNumber && a.bookNumber ? settled[keyOf(a.gameNumber, a.bookNumber)] || null : null
 
     activations.sort((a, b) => (b.date.localeCompare(a.date)) || (b.shiftId - a.shiftId) || String(a.bin || '~').localeCompare(String(b.bin || '~')))
   }
