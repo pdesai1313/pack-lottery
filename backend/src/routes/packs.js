@@ -3,6 +3,7 @@ const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken, requireRole } = require('../middleware/auth')
 const { audit } = require('../lib/audit')
+const { freezePackSales } = require('../lib/bookAware')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -49,6 +50,12 @@ router.put('/:id', verifyAccessToken, requireRole('ADMIN'), async (req, res) => 
   if (!result.success) return res.status(400).json({ error: result.error.flatten() })
 
   const pack = await prisma.$transaction(async (tx) => {
+    // Lock past sales' labels before price, size or name change, so Reports
+    // only change when a shift is recommitted.
+    const before = await tx.pack.findUnique({ where: { id } })
+    if (before && ['ticketValue', 'packSize', 'gameName'].some((k) => result.data[k] !== undefined && result.data[k] !== before[k])) {
+      await freezePackSales(tx, before)
+    }
     const updated = await tx.pack.update({ where: { id }, data: result.data })
 
     // When deactivating: remove from all open (non-committed) shifts

@@ -51,7 +51,7 @@ function initialTicket(packSize) {
  * is higher than start (new book starts at packSize-1). In that case:
  * units = startTicket + packSize - endTicket.
  */
-function computeDelta({ rawInput, startTicket, packSize, ticketValue, toleranceTickets, existingEndTickets = [] }) {
+function computeDelta({ rawInput, startTicket, packSize, ticketValue, toleranceTickets, existingEndTickets = [], book = null }) {
   const flags = []
   const { ticketNumber, rawBarcode } = extractTicketNumber(rawInput)
 
@@ -68,15 +68,24 @@ function computeDelta({ rawInput, startTicket, packSize, ticketValue, toleranceT
   }
 
   let computedUnits
-  if (endTicket > startTicket) {
-    // New book opened during shift: scanned ticket belongs to a fresh pack
-    computedUnits = startTicket + packSize - endTicket
-    flags.push(FLAGS.WARNING_NEW_BOOK)
+  let computedAmount
+  if (book) {
+    // The scanned book differs from the bin's previous one: units and amount
+    // come from the books' own size and price (lib/bookAware.js). The usual
+    // wrap flag still applies; a dummy → real change also counts as a new book.
+    computedUnits = book.units
+    computedAmount = book.amount
+    if (endTicket > startTicket || book.newBook) flags.push(FLAGS.WARNING_NEW_BOOK)
   } else {
-    computedUnits = startTicket - endTicket
+    if (endTicket > startTicket) {
+      // New book opened during shift: scanned ticket belongs to a fresh pack
+      computedUnits = startTicket + packSize - endTicket
+      flags.push(FLAGS.WARNING_NEW_BOOK)
+    } else {
+      computedUnits = startTicket - endTicket
+    }
+    computedAmount = parseFloat((computedUnits * ticketValue).toFixed(2))
   }
-
-  const computedAmount = parseFloat((computedUnits * ticketValue).toFixed(2))
 
   if (computedUnits < 0) flags.push(FLAGS.ERROR_NEGATIVE_DELTA)
   if (computedUnits > 2 * packSize) flags.push(FLAGS.ERROR_OVERFLOW)

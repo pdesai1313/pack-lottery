@@ -83,7 +83,12 @@ router.get('/', verifyAccessToken, async (req, res) => {
   // summary, by day, by shift, by game — includes them the same way.
   for (const s of shifts) {
     s.instantLines = [
-      ...s.packSales.map((sale) => ({ amount: sale.amount, units: sale.unitsSold, pack: sale.pack })),
+      // Locked labels win; sales committed before 2026-12-12 fall back to the bin.
+      ...s.packSales.map((sale) => ({ amount: sale.amount, units: sale.unitsSold, pack: {
+        ...sale.pack,
+        gameName: sale.gameName ?? sale.pack.gameName,
+        ticketValue: sale.ticketValue ?? sale.pack.ticketValue,
+      } })),
       // Game-number entries have no bin: group them by their own name and price.
       ...s.bookSales.map((b) => ({ amount: b.amount, units: b.packSize, pack: b.pack || { gameName: b.gameName || `Game ${b.gameNumber}`, ticketValue: b.ticketValue } })),
     ]
@@ -222,25 +227,27 @@ router.get('/', verifyAccessToken, async (req, res) => {
         const jumped = sale.endTicket > sale.startTicket
         const bookChanged = !!prev && bookKey(prev) !== bookKey(bc)
         if (!jumped && !bookChanged) continue
-        const price = bc.ticketPrice ?? sale.pack.ticketValue
-        const size = bc.bookSize ?? sale.pack.packSize
+        const binPrice = sale.ticketValue ?? sale.pack.ticketValue
+        const binSize = sale.packSize ?? sale.pack.packSize
+        const price = bc.ticketPrice ?? binPrice
+        const size = bc.bookSize ?? binSize
         activations.push({
           date: s.date,
           shiftId: s.id,
           shiftTag: s.shiftTag,
           bin: sale.pack.packId,
-          binLabel: sale.pack.gameName,
+          binLabel: sale.gameName ?? sale.pack.gameName,
           gameNumber: bc.gameNumber,
           bookNumber: bc.bookNumber,
           ticketPrice: price,
           bookSize: size,
           bookValue: parseFloat((price * size).toFixed(2)),
-          binPrice: sale.pack.ticketValue,
-          binSize: sale.pack.packSize,
+          binPrice,
+          binSize,
           replacedDummy: !!prev && isDummy(prev, registered),
           // null = barcode too short to tell
           matchesBin: bc.ticketPrice == null || bc.bookSize == null ? null
-            : bc.ticketPrice === sale.pack.ticketValue && bc.bookSize === sale.pack.packSize,
+            : bc.ticketPrice === binPrice && bc.bookSize === binSize,
         })
       }
     }

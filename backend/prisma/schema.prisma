@@ -158,6 +158,14 @@ model PackSale {
   overrideReason String?  @map("override_reason")
   committedAt    DateTime @default(now()) @map("committed_at")
 
+  // Labels locked at commit (price, book size, game name) so Reports never
+  // shift when a bin is later changed — only a recommit changes a sale.
+  // Null on sales committed before 2026-12-12 until their bin first changes
+  // (lib/bookAware.js freezePackSales); readers fall back to the bin.
+  ticketValue    Float?   @map("ticket_value")
+  packSize       Int?     @map("pack_size")
+  gameName       String?  @map("game_name")
+
   pack  Pack  @relation(fields: [packId], references: [id])
   shift Shift @relation(fields: [shiftId], references: [id])
 

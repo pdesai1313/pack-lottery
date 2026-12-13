@@ -920,6 +920,20 @@ export default function LiveScan() {
                         {flags.length === 0 && isScanned && <FlagPill flag="OK" />}
                         {flags.map((f) => <FlagPill key={f} flag={f} />)}
                       </div>
+                      {(() => {
+                        // A new real book: show what it is, and whether the bin's
+                        // setup will change to it when the shift is committed.
+                        const b = ps.rawBarcode && !isDummyScan(ps.rawBarcode) ? parseScan(ps.rawBarcode) : null
+                        if (!b || !flags.includes('WARNING_NEW_BOOK') || !b.ticketPrice || !b.bookSize) return null
+                        const differs = b.ticketPrice !== ps.pack.ticketValue || b.bookSize !== ps.pack.packSize
+                        return (
+                          <p className={`mt-1 text-[10px] font-bold tabular-nums whitespace-nowrap ${differs ? 'text-indigo-700' : 'text-slate-500'}`}
+                            title={differs ? `This bin is set up as $${ps.pack.ticketValue} × ${ps.pack.packSize}. It will switch to the new book's price and size when the shift is committed.` : undefined}>
+                            Game {b.gameNumber} · ${b.ticketPrice} × {b.bookSize}
+                            {differs && <span className="block font-extrabold">bin updates at commit</span>}
+                          </p>
+                        )
+                      })()}
                     </td>
                   </tr>
                 )

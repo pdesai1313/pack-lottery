@@ -7,6 +7,7 @@ const { computeDelta, resolveStartTicket, getEffectiveStartTicket, parseFlags, s
 const { audit } = require('../lib/audit')
 const { lookupGame, rememberManual, normaliseGameNumber, isDummy, parseTicketBarcode } = require('../lib/games')
 const { settlementsFor, keyOf } = require('../lib/settlements')
+const { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine } = require('../lib/bookAware')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -185,6 +186,18 @@ router.post('/:id/packs/:packId/scan', verifyAccessToken, async (req, res) => {
   })
   const existingEndTickets = otherStates.map((s) => s.endTicket)
 
+  // If the scanned book differs from the bin's previous one, count from the
+  // books themselves (lib/bookAware.js); otherwise today's math is unchanged.
+  const cur = parseTicketBarcode(result.data.scannedTicket)
+  const book = cur ? bookUnits({
+    start: packState.startTicket,
+    end: cur.ticketNumber,
+    prev: await previousBarcode(prisma, { packId, shift, start: packState.startTicket }),
+    cur,
+    binPrice: pack.ticketValue,
+    registered: await registeredDummies(prisma),
+  }) : null
+
   const { endTicket, computedUnits, computedAmount, flags, rawBarcode } = computeDelta({
     rawInput: result.data.scannedTicket,
     startTicket: packState.startTicket,
@@ -192,6 +205,7 @@ router.post('/:id/packs/:packId/scan', verifyAccessToken, async (req, res) => {
     ticketValue: pack.ticketValue,
     toleranceTickets: settings.toleranceTickets,
     existingEndTickets,
+    book,
   })
 
   const updated = await prisma.packState.update({
@@ -212,16 +226,26 @@ router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole(['ADMIN', 
   const result = schema.safeParse(req.body)
   if (!result.success) return res.status(400).json({ error: result.error.flatten() })
 
-  const [pack, packState, settings] = await Promise.all([
+  const [pack, packState, settings, shift] = await Promise.all([
     prisma.pack.findUnique({ where: { id: packId } }),
     prisma.packState.findUnique({ where: { packId_shiftId: { packId, shiftId } } }),
     getSettings(),
+    prisma.shift.findUnique({ where: { id: shiftId } }),
   ])
   if (!packState) return res.status(404).json({ error: 'PackState not found' })
 
   let updateData = { startTicket: result.data.startTicket }
 
   if (packState.endTicket != null) {
+    const cur = parseTicketBarcode(packState.rawBarcode)
+    const book = cur && cur.ticketNumber === packState.endTicket ? bookUnits({
+      start: result.data.startTicket,
+      end: packState.endTicket,
+      prev: await previousBarcode(prisma, { packId, shift, start: result.data.startTicket }),
+      cur,
+      binPrice: pack.ticketValue,
+      registered: await registeredDummies(prisma),
+    }) : null
     const { computedUnits, computedAmount, flags } = computeDelta({
       rawInput: String(packState.endTicket),
       startTicket: result.data.startTicket,
@@ -229,6 +253,7 @@ router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole(['ADMIN', 
       ticketValue: pack.ticketValue,
       toleranceTickets: settings.toleranceTickets,
       existingEndTickets: [],
+      book,
     })
     updateData = { ...updateData, computedUnits, computedAmount, flags: serializeFlags(flags) }
   }
@@ -370,43 +395,19 @@ router.post('/:id/commit', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER'])
     }
   }
 
+  const registered = await registeredDummies(prisma)
+  const binChanges = []
+
   const committed = await prisma.$transaction(async (tx) => {
     const sales = []
     for (const ps of shift.packStates) {
       const override = overrideMap[ps.id] || null
       const flags = parseFlags(ps.flags)
 
-      // Chain-derive units from the previous shift's committed endTicket so
-      // each shift's PackSale is a per-shift SLICE (never cumulative). Reports
-      // sums PackSale amounts naively across same-day shifts, so a cumulative
-      // row here double-counts earlier shifts on the day.
-      //
-      // Guard: if the operator didn't actually scan this pack this shift
-      // (ps.endTicket is null, or exactly equals ps.startTicket), record 0
-      // units. This blocks the "small glitch" where the wraparound branch
-      // invented a full book of ghost sales for untouched packs when
-      // ps.startTicket drifted from effectiveStart.
-      const effectiveStart = await getEffectiveStartTicket(tx, shiftId, ps.packId)
-      const correctStart = effectiveStart ?? ps.startTicket ?? 0
-
-      let correctUnits = 0
-      let correctAmount = 0
-      const operatorScanned = ps.endTicket != null && ps.endTicket !== ps.startTicket
-      if (operatorScanned && effectiveStart != null) {
-        const rawUnits = ps.endTicket > effectiveStart
-          ? effectiveStart + ps.pack.packSize - ps.endTicket
-          : effectiveStart - ps.endTicket
-        if (rawUnits >= 0) {
-          correctUnits = rawUnits
-          correctAmount = parseFloat((rawUnits * ps.pack.ticketValue).toFixed(2))
-        } else {
-          correctUnits = ps.computedUnits ?? 0
-          correctAmount = ps.computedAmount ?? 0
-        }
-      } else if (operatorScanned) {
-        correctUnits = ps.computedUnits ?? 0
-        correctAmount = ps.computedAmount ?? 0
-      }
+      // Units, amount and labels for this bin's slice — shared with the
+      // replay check (prisma/replay_commit_math.js) so both run the same code.
+      const { effectiveStart, correctStart, correctUnits, correctAmount, book, scannedBook } =
+        await commitLine(tx, { shift, ps, registered })
 
       if (
         effectiveStart != null &&
@@ -426,6 +427,10 @@ router.post('/:id/commit', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER'])
         amount:      correctAmount,
         flags: serializeFlags(flags),
         overrideReason: override,
+        // Labels locked at commit so Reports never shift unless recommitted.
+        ticketValue: book ? book.price : ps.pack.ticketValue,
+        packSize: book && scannedBook && !isDummy(scannedBook, registered) ? scannedBook.bookSize : ps.pack.packSize,
+        gameName: ps.pack.gameName,
       }
       const sale = await tx.packSale.upsert({
         where: { packId_shiftId: { packId: ps.packId, shiftId } },
@@ -446,6 +451,21 @@ router.post('/:id/commit', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER'])
           create: { packId: ps.packId, lastCommittedTicket: ps.endTicket, lastCommittedAt: new Date() },
         })
       }
+
+      // The bin now holds the scanned book: adopt its price and size so later
+      // scans and typed entries use them. Past sales' labels are locked first.
+      if (
+        scannedBook && !isDummy(scannedBook, registered) &&
+        scannedBook.ticketPrice > 0 && scannedBook.bookSize > 0 &&
+        (scannedBook.ticketPrice !== ps.pack.ticketValue || scannedBook.bookSize !== ps.pack.packSize)
+      ) {
+        await freezePackSales(tx, ps.pack)
+        await tx.pack.update({ where: { id: ps.packId }, data: { ticketValue: scannedBook.ticketPrice, packSize: scannedBook.bookSize } })
+        binChanges.push({
+          id: ps.packId,
+          text: `${ps.pack.packId} now holds game ${scannedBook.gameNumber} · $${scannedBook.ticketPrice} × ${scannedBook.bookSize} (was $${ps.pack.ticketValue} × ${ps.pack.packSize}) — from shift ${shift.date} ${shift.shiftTag}`,
+        })
+      }
     }
 
     await tx.shift.update({ where: { id: shiftId }, data: { status: 'CLOSED' } })
@@ -455,6 +475,7 @@ router.post('/:id/commit', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER'])
   const bookTotal = (await prisma.shiftBookSale.aggregate({ where: { shiftId }, _sum: { amount: true } }))._sum.amount || 0
   const totalAmount = committed.reduce((sum, s) => sum + s.amount, 0) + bookTotal
   await audit(prisma, req.user.id, 'COMMIT', 'SHIFT', shiftId, `Committed shift ${shift.date} — ${shift.shiftTag} (${committed.length} packs, $${totalAmount.toFixed(2)})`)
+  for (const c of binChanges) await audit(prisma, req.user.id, 'UPDATE', 'PACK', c.id, c.text)
   res.json({ status: 'ok', committedAt: new Date().toISOString(), salesCount: committed.length })
 })
 
@@ -475,12 +496,12 @@ router.get('/:id/export', verifyAccessToken, async (req, res) => {
     date: shift.date,
     shift_tag: shift.shiftTag,
     pack_id: s.pack.packId,
-    game_name: s.pack.gameName || '',
+    game_name: s.gameName ?? s.pack.gameName ?? '',
     scanner_number: s.pack.scannerNumber,
     start_ticket: s.startTicket,
     end_ticket: s.endTicket,
     units_sold: s.unitsSold,
-    ticket_value: s.pack.ticketValue,
+    ticket_value: s.ticketValue ?? s.pack.ticketValue,
     amount: s.amount,
     flags: parseFlags(s.flags).join(';'),
     override_reason: s.overrideReason || '',
