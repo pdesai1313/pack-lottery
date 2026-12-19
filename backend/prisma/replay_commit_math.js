@@ -76,7 +76,9 @@ async function main() {
   liveDiffs.forEach((d) => console.log('  ' + d))
   const allowed = (d) => d.startsWith('PACK-068 2026-12-11 "Full Day Shift"')
   const blocking = commitDiffs.filter((d) => !allowed(d))
-  console.log(`\nGATE: ${blocking.length === 0 && commitDiffs.length === 1 ? 'PASS — only the known PACK-068 row differs' : 'FAIL — unexpected commit differences'}`)
+  // PACK-068 2026-12-11 was the one known-wrong row; it was recommitted on
+  // 2026-12-13, so it no longer differs. Any other difference blocks.
+  console.log(`\nGATE: ${blocking.length === 0 ? `PASS — ${commitDiffs.length ? 'only the known PACK-068 row differs' : 'no differences'}` : 'FAIL — unexpected commit differences'}`)
 }
 
 main().catch((e) => { console.error('FAILED:', e.message); process.exit(1) }).finally(() => prisma.$disconnect())

@@ -986,7 +986,7 @@ export default function Reports() {
                       {games.length === 0 && (
                         <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-400 text-xs font-semibold">No game data for this period.</td></tr>
                       )}
-                      {(allGames ? games : games.slice(0, 10)).map((g) => {
+                      {(allGames ? games : games.slice(0, 25)).map((g) => {
                         const share = pct(g[mixMetric], metricTotal)
                         return (
                           <tr key={`${g.gameNumber || g.gameName}|${g.ticketValue}`} className="border-b border-slate-100 hover:bg-slate-50/60">
@@ -1012,10 +1012,10 @@ export default function Reports() {
                       })}
                     </tbody>
                   </table>
-                  {games.length > 10 && (
+                  {games.length > 25 && (
                     <div className="px-4 py-2.5 border-t border-slate-100 text-center">
                       <button onClick={() => setAllGames((v) => !v)} className="text-xs font-bold text-blue-700 hover:text-blue-900">
-                        {allGames ? 'Show top 10 only' : `Show all ${games.length} games`}
+                        {allGames ? 'Show top 25 only' : `Show all ${games.length} games`}
                       </button>
                     </div>
                   )}

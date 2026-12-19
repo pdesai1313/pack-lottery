@@ -205,4 +205,4 @@ async function syncDuplicateFlags(db, shiftId, registered) {
   }
 }
 
-module.exports = { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine, syncDuplicateFlags }
+module.exports = { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine, soldGameNumber, syncDuplicateFlags }
