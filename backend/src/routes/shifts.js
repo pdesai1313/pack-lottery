@@ -74,7 +74,19 @@ router.post('/', verifyAccessToken, requirePermission('shift.create'), async (re
   const result = schema.safeParse(req.body)
   if (!result.success) return res.status(400).json({ error: result.error.flatten() })
 
-  const { date, shiftName, startSource, manualShiftId } = result.data
+  const { date, shiftName } = result.data
+  let { startSource, manualShiftId } = result.data
+  // The New Shift form always names the shift to start from. If none is given,
+  // use the latest committed shift (newest date, then newest that day).
+  if (startSource === 'manual' && !manualShiftId) {
+    const latest = await prisma.shift.findFirst({ where: { status: 'CLOSED' }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], select: { id: true } })
+    if (latest) manualShiftId = latest.id
+    else startSource = 'previous_day'
+  }
+  if (startSource === 'manual') {
+    const src = await prisma.shift.findUnique({ where: { id: manualShiftId }, select: { status: true } })
+    if (!src || src.status !== 'CLOSED') return res.status(400).json({ error: 'Start tickets must come from a committed shift' })
+  }
 
   const packs = await prisma.pack.findMany({ where: { active: true }, orderBy: { packId: 'asc' } })
 

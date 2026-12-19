@@ -132,7 +132,17 @@ async function resolveStartTicket({ startSource, manualShiftId, packId, packSize
     const sale = await prisma.packSale.findUnique({
       where: { packId_shiftId: { packId, shiftId: manualShiftId } },
     })
-    return sale ? sale.endTicket : null
+    if (sale) return sale.endTicket
+    // The bin wasn't in that shift (added since, or inactive then): use its own
+    // last committed ticket up to that shift's date, else a fresh book — never
+    // blank, since only admins can set a start ticket by hand.
+    const src = await prisma.shift.findUnique({ where: { id: manualShiftId }, select: { date: true } })
+    const last = await prisma.packSale.findFirst({
+      where: { packId, shift: { status: 'CLOSED', ...(src ? { date: { lte: src.date } } : {}) } },
+      orderBy: [{ shift: { date: 'desc' } }, { shift: { createdAt: 'desc' } }],
+      select: { endTicket: true },
+    })
+    return last ? last.endTicket : initialTicket(packSize)
   }
 
   // Default: use scanner state (last committed ticket across all shifts)

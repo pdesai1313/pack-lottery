@@ -55,37 +55,44 @@ function getPeriodDates(period, customFrom, customTo) {
 const MONTHS_PER_PAGE = 6
 
 // ─── Create Shift Modal ───────────────────────────────────────────────────────
+// Start tickets always come from one committed shift: pick the day, then the
+// shift. Pre-filled with the most recent committed shift (newest date, then
+// the newest shift that day), so usually it's just "Create".
 
-function CreateShiftModal({ onClose, closedShifts }) {
+const prettyDay = (d, opts = { weekday: 'short', month: 'short', day: 'numeric' }) =>
+  new Date(`${d}T12:00:00`).toLocaleDateString('en-US', opts)
+const byNewest = (a, b) => b.date.localeCompare(a.date) || new Date(b.createdAt) - new Date(a.createdAt)
+
+function CreateShiftModal({ onClose, closedShifts, openShifts = [] }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const sorted = useMemo(() => [...closedShifts].sort(byNewest), [closedShifts])
+  const latest = sorted[0] || null
+  const daysWithCommits = useMemo(() => {
+    const m = new Map()
+    for (const s of sorted) m.set(s.date, (m.get(s.date) || 0) + 1)
+    return [...m.entries()] // newest first
+  }, [sorted])
+
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [shiftName, setShiftName] = useState('')
-  const [startSource, setStartSource] = useState('previous_day')
-  const [manualShiftId, setManualShiftId] = useState('')
-  const [shiftFilter, setShiftFilter] = useState('')
+  const [fromDay, setFromDay] = useState(latest?.date || '')
+  const [fromShiftId, setFromShiftId] = useState(latest?.id || null)
   const [error, setError] = useState('')
 
-  const filteredShifts = closedShifts.filter((s) => {
-    if (!shiftFilter) return true
-    const q = shiftFilter.toLowerCase()
-    return s.date.includes(q) || s.shiftTag.toLowerCase().includes(q)
-  })
-  const filteredGroupMap = {}
-  for (const s of filteredShifts) {
-    const key = s.date.slice(0, 7)
-    if (!filteredGroupMap[key]) filteredGroupMap[key] = []
-    filteredGroupMap[key].push(s)
+  // Shifts committed on the chosen day, in the order they ran.
+  const dayShifts = sorted.filter((s) => s.date === fromDay).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+  const nearestEarlier = daysWithCommits.find(([d]) => d < fromDay)
+  const chosen = dayShifts.find((s) => s.id === fromShiftId) || null
+
+  function pickDay(d) {
+    setFromDay(d)
+    const onDay = sorted.filter((s) => s.date === d)
+    setFromShiftId(onDay.length ? onDay[0].id : null) // newest that day
   }
-  const filteredGroups = Object.entries(filteredGroupMap).sort(([a], [b]) => b.localeCompare(a))
 
   const createMutation = useMutation({
-    mutationFn: () => createShift({
-      date,
-      shiftName: shiftName.trim(),
-      startSource,
-      manualShiftId: startSource === 'manual' && manualShiftId ? Number(manualShiftId) : null,
-    }),
+    mutationFn: () => createShift({ date, shiftName: shiftName.trim(), startSource: 'manual', manualShiftId: fromShiftId }),
     onSuccess: (shift) => {
       qc.invalidateQueries({ queryKey: ['shifts'] })
       onClose()
@@ -94,105 +101,111 @@ function CreateShiftModal({ onClose, closedShifts }) {
     onError: (err) => setError(err.response?.data?.error || 'Failed to create shift'),
   })
 
-  const canSubmit = shiftName.trim().length > 0 && (startSource !== 'manual' || !!manualShiftId)
+  const canSubmit = shiftName.trim().length > 0 && (!!fromShiftId || !latest)
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="bg-white rounded-xl shadow-2xl p-6 max-w-md w-full">
-        <h3 className="text-lg font-bold mb-4">New Shift</h3>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+        <div className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-500" />
+        <div className="p-6">
+          <h3 className="text-lg font-extrabold text-slate-900 mb-4">New Shift</h3>
 
-        <div className="space-y-4">
-          <div>
-            <label className="label">Date</label>
-            <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
-          </div>
-
-          <div>
-            <label className="label">Shift Name</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g. Morning, Evening, Recount…"
-              value={shiftName}
-              autoFocus
-              onChange={(e) => setShiftName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) createMutation.mutate() }}
-            />
-          </div>
-
-          <div>
-            <label className="label mb-2">Start Ticket Source</label>
-            <div className="space-y-2">
-              {[
-                { value: 'previous_day', label: "Previous day's last committed shift" },
-                { value: 'today_last',   label: "Today's most recent committed shift" },
-                { value: 'manual',       label: 'Select a specific shift manually' },
-              ].map((opt) => (
-                <label key={opt.value} className="flex items-start gap-2.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="startSource"
-                    value={opt.value}
-                    checked={startSource === opt.value}
-                    onChange={() => setStartSource(opt.value)}
-                    className="mt-0.5"
-                  />
-                  <span className="text-sm text-gray-700">{opt.label}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {startSource === 'manual' && (
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="label">Copy Start Tickets From</label>
-              {closedShifts.length === 0 ? (
-                <p className="text-xs text-gray-400">No committed shifts available yet.</p>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    className="input mb-2"
-                    placeholder="Filter by date or name…"
-                    value={shiftFilter}
-                    onChange={(e) => setShiftFilter(e.target.value)}
-                  />
-                  <select
-                    className="input"
-                    value={manualShiftId}
-                    onChange={(e) => setManualShiftId(e.target.value)}
-                    size={Math.min(filteredShifts.length + 1, 7)}
-                  >
-                    <option value="">— Select a shift —</option>
-                    {filteredGroups.map(([monthKey, monthShifts]) => (
-                      <optgroup key={monthKey} label={monthLabel(monthKey)}>
-                        {monthShifts.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.date} · {s.shiftTag}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                </>
-              )}
+              <label className="label">Date</label>
+              <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
-          )}
-        </div>
+            <div>
+              <label className="label">Shift name</label>
+              <input type="text" className="input" placeholder="Morning, Evening…" value={shiftName} autoFocus
+                onChange={(e) => setShiftName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) createMutation.mutate() }} />
+            </div>
+          </div>
 
-        {error && <p className="text-red-600 text-xs mt-3">{error}</p>}
+          <div className="mt-5">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">Start tickets from</p>
+            {!latest ? (
+              <p className="text-xs font-semibold text-slate-500">No committed shifts yet — every bin starts at the top of a fresh book.</p>
+            ) : (
+              <>
+                {/* Step 1: the day */}
+                <div className="flex items-center gap-1.5 flex-wrap mb-3">
+                  {daysWithCommits.slice(0, 4).map(([d, n]) => (
+                    <button key={d} onClick={() => pickDay(d)}
+                      className={`px-2.5 py-1 rounded-lg border text-xs tabular-nums transition-colors ${fromDay === d ? 'bg-blue-600 border-blue-600 text-white font-extrabold' : 'bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50'}`}>
+                      {prettyDay(d, { month: 'short', day: 'numeric' })} <span className={fromDay === d ? 'text-blue-100' : 'text-slate-400'}>· {n}</span>
+                    </button>
+                  ))}
+                  <input type="date" value={fromDay} max={latest.date} onChange={(e) => e.target.value && pickDay(e.target.value)}
+                    className="px-2 py-1 rounded-lg border border-slate-200 text-xs font-bold tabular-nums focus:outline-none focus:border-blue-600" title="Pick any day" />
+                </div>
 
-        <div className="flex gap-3 mt-5">
-          <button className="btn-secondary flex-1" onClick={onClose} disabled={createMutation.isPending}>
-            Cancel
-          </button>
-          <button
-            className="btn-primary flex-1"
-            onClick={() => createMutation.mutate()}
-            disabled={createMutation.isPending || !canSubmit}
-          >
-            {createMutation.isPending ? 'Creating…' : 'Create & Start Scanning'}
-          </button>
+                {/* Step 2: the shift that day */}
+                <p className="text-xs font-bold text-slate-700 mb-1.5">
+                  {dayShifts.length
+                    ? `${dayShifts.length} shift${dayShifts.length !== 1 ? 's' : ''} committed on ${prettyDay(fromDay, { weekday: 'long', month: 'short', day: 'numeric' })}`
+                    : `No shifts were committed on ${prettyDay(fromDay, { weekday: 'long', month: 'short', day: 'numeric' })}`}
+                </p>
+                {dayShifts.length === 0 ? (
+                  nearestEarlier && (
+                    <button onClick={() => pickDay(nearestEarlier[0])} className="text-xs font-bold text-blue-700 hover:text-blue-900">
+                      Go to {prettyDay(nearestEarlier[0])} ({nearestEarlier[1]} shift{nearestEarlier[1] !== 1 ? 's' : ''}) →
+                    </button>
+                  )
+                ) : (
+                  <div className="space-y-1.5" role="radiogroup">
+                    {dayShifts.map((s) => {
+                      const on = s.id === fromShiftId
+                      return (
+                        <button key={s.id} role="radio" aria-checked={on} onClick={() => setFromShiftId(s.id)}
+                          className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border text-left transition-colors ${on ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-500/20' : 'bg-white border-slate-200 hover:bg-slate-50'}`}>
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span className={`w-4 h-4 rounded-full border-2 shrink-0 ${on ? 'border-blue-600 bg-blue-600 shadow-[inset_0_0_0_3px_white]' : 'border-slate-300'}`} />
+                            <span className="min-w-0">
+                              <span className="block text-sm font-extrabold text-slate-900 truncate">{s.shiftTag}</span>
+                              <span className="block text-[11px] font-semibold text-slate-500 tabular-nums">
+                                #{s.id} · started {new Date(s.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {s._count?.packStates ?? '—'} bins
+                              </span>
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            {latest.id === s.id && <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">LATEST</span>}
+                            <span className="text-xs font-extrabold text-slate-700 tabular-nums">{fmt(s.totalAmount || 0)}</span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {chosen && (
+                  <p className="mt-3 text-xs font-semibold text-slate-600">
+                    Every bin will start where <span className="font-extrabold text-slate-900">{chosen.shiftTag}</span> ({prettyDay(chosen.date)}) ended.
+                  </p>
+                )}
+                {chosen && latest.id !== chosen.id && (
+                  <p className="mt-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                    Newer committed shifts exist — the latest is {latest.shiftTag} ({prettyDay(latest.date)}). Starting from an older shift is only right if you’re redoing that day.
+                  </p>
+                )}
+                {openShifts.length > 0 && (
+                  <p className="mt-2 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-900">
+                    {openShifts.map((s) => `${s.shiftTag} (${prettyDay(s.date)})`).join(', ')} {openShifts.length === 1 ? 'is' : 'are'} still open — if this new shift follows it, commit it first so it can be picked here.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+
+          {error && <p className="text-red-600 text-xs mt-3">{error}</p>}
+
+          <div className="flex gap-3 mt-6">
+            <button className="btn-secondary flex-1" onClick={onClose} disabled={createMutation.isPending}>Cancel</button>
+            <button className="btn-primary flex-1" onClick={() => createMutation.mutate()} disabled={createMutation.isPending || !canSubmit}>
+              {createMutation.isPending ? 'Creating…' : 'Create & Start Scanning'}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -423,7 +436,7 @@ export default function Shifts() {
 
       {/* Create modal */}
       {showCreate && (
-        <CreateShiftModal onClose={() => setShowCreate(false)} closedShifts={allClosedShifts} />
+        <CreateShiftModal onClose={() => setShowCreate(false)} closedShifts={allClosedShifts} openShifts={openShifts} />
       )}
 
       {/* Reopen confirmation */}
