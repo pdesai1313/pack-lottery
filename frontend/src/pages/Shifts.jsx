@@ -1,8 +1,8 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { format } from 'date-fns'
-import { ChevronDown, Trash2, ScanLine, ClipboardCheck, Eye, RotateCcw, Plus } from 'lucide-react'
+import { ChevronDown, Trash2, ScanLine, ClipboardCheck, Eye, RotateCcw, Plus, Search, X, CalendarDays, TrendingDown, TrendingUp, CheckCircle2, DollarSign } from 'lucide-react'
 import { getShifts, getShiftIndex, createShift, deleteShift, reopenShift } from '../api/shifts'
 import { useAuth } from '../context/AuthContext'
 
@@ -233,126 +233,115 @@ function CreateShiftLoader({ onClose, openShifts }) {
   return <CreateShiftModal onClose={onClose} closedShifts={closedShifts} openShifts={openShifts} />
 }
 
-// ─── Shift Card ───────────────────────────────────────────────────────────────
+// ─── Shift names ──────────────────────────────────────────────────────────────
+// Names are typed freely ("MORNING sHIFT", "morning", "fullday", "Full Day
+// report"). Display a clean, colour-coded name; the stored name is untouched
+// and shown on hover.
 
-// Short/over as calculated by the server (lib/reconcile.js) — the same
-// figure as the shift page's Overall Total. Hidden until Actual COH is entered.
-// For a later shift of the day the figure covers the whole day so far (its
-// cash and scans are day totals), so it's marked "day so far" — adding the
-// badges of one day together would double-count.
-function OverShortBadge({ value, status, dayRunning }) {
-  if (!status) return <div className="w-[92px] flex-shrink-0 hidden sm:block" />
-  const balanced = status === 'BALANCED'
-  const over = status === 'OVER'
-  const cls = balanced ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-    : over ? 'bg-amber-50 text-amber-800 border-amber-200'
-    : 'bg-rose-50 text-rose-700 border-rose-200'
+const KIND_STYLES = {
+  morning: 'bg-amber-50 text-amber-800 border-amber-200',
+  mid:     'bg-sky-50 text-sky-800 border-sky-200',
+  fullday: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  other:   'bg-slate-50 text-slate-700 border-slate-200',
+}
+
+function shiftName(tag = '') {
+  const t = tag.toLowerCase().replace(/\s+/g, ' ').trim()
+  if (/full ?day/.test(t)) return { kind: 'fullday', label: 'Full Day Shift' }
+  if (/\bmid\b|midday/.test(t)) return { kind: 'mid', label: 'Mid Shift' }
+  if (/morning/.test(t)) return { kind: 'morning', label: 'Morning Shift' }
+  const label = t.replace(/\b\w/g, (c) => c.toUpperCase()) || 'Shift'
+  return { kind: 'other', label }
+}
+
+function ShiftNameBadge({ tag }) {
+  const { kind, label } = shiftName(tag)
   return (
-    <div className={`w-[92px] flex-shrink-0 rounded-md border px-2 py-1 text-center ${cls}`}
+    <span title={label !== tag ? `Saved as “${tag}”` : undefined}
+      className={`inline-flex items-center px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap ${KIND_STYLES[kind]}`}>
+      {label}
+    </span>
+  )
+}
+
+const prettyDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+
+// ─── Cash variance badge ──────────────────────────────────────────────────────
+// Short/over as calculated by the server (lib/reconcile.js) — the same figure
+// as the shift page's Overall Total. Hidden until Actual COH is entered. A
+// later shift of the day covers the whole day so far, so it's marked "day so
+// far" — a day's badges must never be added together.
+
+const VARIANCE = {
+  SHORT:    { label: 'Short',    cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+  OVER:     { label: 'Over',     cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  BALANCED: { label: 'Balanced', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+}
+
+function VarianceBadge({ value, status, dayRunning, compact = false }) {
+  if (!status) return compact ? null : <div className="w-[112px] flex-shrink-0 hidden sm:block" />
+  const v = VARIANCE[status]
+  return (
+    <div className={`${compact ? '' : 'w-[112px]'} flex-shrink-0 rounded-lg border px-2 py-1 text-center ${v.cls}`}
       title={dayRunning
         ? 'Whole day so far, through this shift (same as Overall Total on the shift page). Reports shows only this shift’s change.'
         : 'Actual cash on hand minus expected (same as Overall Total on the shift page)'}>
-      <div className="text-[10px] font-bold uppercase tracking-wider leading-none">{balanced ? 'Balanced' : over ? 'Over' : 'Short'}</div>
-      {!balanced && <div className="text-xs font-extrabold tabular-nums mt-0.5">{fmt(Math.abs(value))}</div>}
-      {dayRunning && <div className="text-[9px] font-semibold opacity-70 leading-none mt-0.5">day so far</div>}
+      <div className="text-[10px] font-extrabold uppercase tracking-wider leading-none whitespace-nowrap">
+        {v.label}{status !== 'BALANCED' && <span className="tabular-nums normal-case tracking-normal"> {fmt(Math.abs(value))}</span>}
+      </div>
+      {dayRunning && <div className="text-[9px] font-semibold opacity-70 leading-none mt-1">day so far</div>}
     </div>
   )
 }
 
-function ShiftCard({ s, user, isAdmin, canCommit, onScan, onCommit, onView, onReopen, onDelete }) {
+// ─── Shift row ────────────────────────────────────────────────────────────────
+
+function ShiftCard({ s, isAdmin, canCommit, showDate = true, onScan, onCommit, onView, onReopen, onDelete }) {
   const isOpen = s.status === 'OPEN'
-
   return (
-    <div className={`bg-white rounded-lg border border-gray-200 shadow-sm hover:shadow-md transition-all overflow-hidden
-      ${isOpen ? 'border-l-[3px] border-l-blue-500' : 'border-l-[3px] border-l-gray-300'}`}>
-      <div className="flex items-center gap-3 px-4 py-3.5">
+    <div className={`bg-white rounded-xl border border-slate-200/90 shadow-sm hover:shadow-md transition-all overflow-hidden border-l-4 ${isOpen ? 'border-l-blue-500' : 'border-l-slate-200'}`}>
+      <div className="flex items-center gap-3 px-4 py-3">
+        {isOpen && (
+          <div className="relative flex-shrink-0">
+            <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+            <div className="absolute inset-0 rounded-full bg-blue-400 animate-ping opacity-60" />
+          </div>
+        )}
 
-        {/* Live / closed indicator */}
-        <div className="relative flex-shrink-0">
-          {isOpen ? (
-            <>
-              <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-              <div className="absolute inset-0 rounded-full bg-blue-400 animate-ping opacity-60" />
-            </>
-          ) : (
-            <div className="w-2.5 h-2.5 rounded-full bg-gray-300" />
-          )}
-        </div>
-
-        {/* Main info */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-semibold text-sm text-gray-900 truncate">{s.shiftTag}</span>
-            <span className="text-xs text-gray-400 flex-shrink-0">{s.date}</span>
-            {isOpen && (
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 flex-shrink-0">
-                LIVE
-              </span>
-            )}
+            <ShiftNameBadge tag={s.shiftTag} />
+            {showDate && <span className="text-xs font-semibold text-slate-500 tabular-nums">{s.date}</span>}
+            {isOpen && <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-blue-100 text-blue-700">LIVE</span>}
           </div>
-          <div className="text-xs text-gray-400 mt-0.5 flex items-center gap-1">
+          <div className="text-xs text-slate-400 font-medium mt-1 flex items-center gap-1">
             <span>{s._count?.packStates ?? 0} packs</span>
             {s.createdBy?.name && <><span>·</span><span>{s.createdBy.name}</span></>}
           </div>
         </div>
 
-        {/* Financial total */}
-        {s.totalAmount > 0 && (
-          <div className="text-right flex-shrink-0 hidden sm:block">
-            <div className={`font-bold text-sm ${isOpen ? 'text-blue-700' : 'text-gray-800'}`}>
-              {fmt(s.totalAmount)}
-            </div>
-            <div className="text-xs text-gray-400">{s.totalUnits} units</div>
-          </div>
-        )}
+        <div className="text-right flex-shrink-0 hidden sm:block min-w-[90px]">
+          <div className={`font-extrabold text-sm tabular-nums ${isOpen ? 'text-blue-700' : 'text-slate-900'}`}>{fmt(s.totalAmount || 0)}</div>
+          <div className="text-xs text-slate-400 tabular-nums">{s.totalUnits || 0} units</div>
+        </div>
 
-        {/* Short / over — same figure as the scan page's Overall Total */}
-        <OverShortBadge value={s.overShort} status={s.overShortStatus} dayRunning={s.dayRunning} />
+        <VarianceBadge value={s.overShort} status={s.overShortStatus} dayRunning={s.dayRunning} />
 
-        {/* Actions */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {isOpen && (
-            <button
-              className="btn-primary btn-sm flex items-center gap-1.5"
-              onClick={onScan}
-            >
-              <ScanLine size={13} />
-              Scan
-            </button>
+            <button className="btn-primary btn-sm flex items-center gap-1.5" onClick={onScan}><ScanLine size={13} />Scan</button>
           )}
           {isOpen && canCommit && (
-            <button
-              className="btn-secondary btn-sm flex items-center gap-1.5"
-              onClick={onCommit}
-            >
-              <ClipboardCheck size={13} />
-              Commit
-            </button>
+            <button className="btn-secondary btn-sm flex items-center gap-1.5" onClick={onCommit}><ClipboardCheck size={13} />Commit</button>
           )}
           {!isOpen && (
-            <button
-              className="btn-secondary btn-sm flex items-center gap-1.5"
-              onClick={onView}
-            >
-              <Eye size={13} />
-              View
-            </button>
+            <button className="btn-secondary btn-sm flex items-center gap-1.5" onClick={onView}><Eye size={13} />View</button>
           )}
           {!isOpen && isAdmin && (
-            <button
-              className="btn-secondary btn-sm flex items-center gap-1.5"
-              onClick={onReopen}
-            >
-              <RotateCcw size={13} />
-              Reopen
-            </button>
+            <button className="btn-secondary btn-sm flex items-center gap-1.5" onClick={onReopen}><RotateCcw size={13} />Reopen</button>
           )}
           {isAdmin && (
-            <button
-              className="p-1.5 rounded-md text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors"
-              onClick={onDelete}
-              title="Delete shift"
-            >
+            <button className="p-1.5 rounded-md text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors" onClick={onDelete} title="Delete shift">
               <Trash2 size={14} />
             </button>
           )}
@@ -362,7 +351,51 @@ function ShiftCard({ s, user, isAdmin, canCommit, onScan, onCommit, onView, onRe
   )
 }
 
+// ─── KPI cards ────────────────────────────────────────────────────────────────
+
+function KpiCard({ icon: Icon, label, value, sub, tone, active, onClick }) {
+  const tones = {
+    slate:   { ring: 'ring-blue-500',    icon: 'bg-blue-50 text-blue-600',       value: 'text-slate-900' },
+    rose:    { ring: 'ring-rose-500',    icon: 'bg-rose-50 text-rose-600',       value: 'text-rose-700' },
+    amber:   { ring: 'ring-amber-500',   icon: 'bg-amber-50 text-amber-600',     value: 'text-amber-700' },
+    emerald: { ring: 'ring-emerald-500', icon: 'bg-emerald-50 text-emerald-600', value: 'text-emerald-700' },
+  }[tone]
+  return (
+    <button onClick={onClick}
+      className={`text-left bg-white rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition p-4 ${active ? `ring-2 ${tones.ring}` : ''}`}>
+      <div className="flex items-center gap-2 mb-2">
+        <span className={`w-7 h-7 rounded-lg flex items-center justify-center ${tones.icon}`}><Icon size={15} strokeWidth={2.5} /></span>
+        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">{label}</span>
+      </div>
+      <div className={`text-2xl font-extrabold tabular-nums ${tones.value}`}>{value}</div>
+      <div className="text-xs font-semibold text-slate-400 mt-0.5 truncate">{sub}</div>
+    </button>
+  )
+}
+
+// ─── Filter chips ─────────────────────────────────────────────────────────────
+
+function Chips({ label, options, value, onChange }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{label}</span>
+      <div className="flex gap-0.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90">
+        {options.map((o) => (
+          <button key={o.key} onClick={() => onChange(o.key)}
+            className={`px-3 py-1 rounded-lg text-xs transition-colors ${value === o.key ? 'bg-white text-slate-900 font-extrabold shadow-sm' : 'text-slate-600 font-bold hover:bg-white/60'}`}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
+
+const STATUS_FILTERS = [
+  { key: 'all', label: 'All' }, { key: 'SHORT', label: 'Short' }, { key: 'OVER', label: 'Over' }, { key: 'BALANCED', label: 'Balanced' },
+]
 
 export default function Shifts() {
   const { user, can } = useAuth()
@@ -375,6 +408,10 @@ export default function Shifts() {
   const [period, setPeriod] = useState('week')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
+  const [staff, setStaff] = useState('all')
+  const [variance, setVariance] = useState('all')
+  const [search, setSearch] = useState('')
+  const [groupByDate, setGroupByDate] = useState(false)
 
   // Only the selected period is fetched (plus open shifts). Custom waits for
   // both dates; "All" fetches everything.
@@ -386,8 +423,8 @@ export default function Shifts() {
     enabled: !waitingForCustom,
     placeholderData: (prev) => prev,
   })
-  // Full history (no totals) for the New Shift picker and reopen warnings —
-  // fetched only when one of those dialogs is opened.
+  // Full history (no totals) for reopen warnings — fetched only when that
+  // dialog opens. (New Shift fetches its own; see CreateShiftLoader.)
   const { data: shiftIndex = [], isFetched: indexReady } = useQuery({
     queryKey: ['shifts', 'index'], queryFn: getShiftIndex, enabled: !!confirmReopen,
   })
@@ -395,38 +432,77 @@ export default function Shifts() {
   const isAdmin = user?.role === 'ADMIN'   // reopen and delete stay Admin-only
   const canCommit = can('shift.commit')
 
-  // Open shifts always shown — never filtered out
+  // ── Filtering ──────────────────────────────────────────────────────────────
+  // Period → fetched list. Staff and search apply to every shift; the variance
+  // filter applies to closed shifts (open ones have no final cash count).
+  const staffNames = useMemo(
+    () => [...new Set(shifts.map((s) => s.createdBy?.name).filter(Boolean))].sort(),
+    [shifts],
+  )
+  const staffOk = (s) => staff === 'all' || s.createdBy?.name === staff
+  const q = search.trim().toLowerCase()
+  const searchOk = (s) => !q || [
+    s.date, prettyDate(s.date), s.shiftTag, shiftName(s.shiftTag).label, s.createdBy?.name,
+    s.status === 'OPEN' ? 'open live' : 'closed committed', s.overShortStatus,
+  ].some((f) => f && String(f).toLowerCase().includes(q))
+
   const openShifts = shifts.filter((s) => s.status === 'OPEN')
+  const visibleOpen = openShifts.filter((s) => staffOk(s) && searchOk(s))
 
-  // All closed shifts — used in Create Shift modal so all history is available
+  const periodClosed = shifts.filter((s) => s.status === 'CLOSED' && (!range || (s.date >= range.from && s.date <= range.to)))
 
-  // Closed shifts filtered by selected period
-  const dateRange = getPeriodDates(period, customFrom, customTo)
-  const closedShifts = useMemo(() => {
-    const all = shifts.filter((s) => s.status === 'CLOSED')
-    if (!dateRange) return all
-    return all.filter((s) => s.date >= dateRange.from && s.date <= dateRange.to)
-  }, [shifts, dateRange?.from, dateRange?.to])
+  // KPI cards follow period + staff (not the variance chip or search, so the
+  // cards keep showing the whole picture while you drill in).
+  const kpiShifts = periodClosed.filter(staffOk)
+  const kpi = (() => {
+    const by = (st) => kpiShifts.filter((s) => s.overShortStatus === st)
+    const short = by('SHORT'), over = by('OVER')
+    return {
+      sales: kpiShifts.reduce((t, s) => t + (s.totalAmount || 0), 0),
+      closed: kpiShifts.length,
+      short: short.length,
+      worstShort: short.length ? Math.min(...short.map((s) => s.overShort)) : null,
+      over: over.length,
+      biggestOver: over.length ? Math.max(...over.map((s) => s.overShort)) : null,
+      balanced: by('BALANCED').length,
+      pending: kpiShifts.filter((s) => !s.overShortStatus).length,
+    }
+  })()
+
+  const closedShifts = kpiShifts.filter((s) => searchOk(s) && (variance === 'all' || s.overShortStatus === variance))
+  const filtersActive = staff !== 'all' || variance !== 'all' || !!q
+  const clearFilters = () => { setStaff('all'); setVariance('all'); setSearch('') }
 
   const currentMonthKey = format(new Date(), 'yyyy-MM')
   // Months the user has opened/closed. Otherwise: everything open for a date
   // filter, only the current month for "All".
   const [expandedMonths, setExpandedMonths] = useState({})
   const [page, setPage] = useState(1)
-  useEffect(() => { setPage(1) }, [period, customFrom, customTo])
+  const filterKey = [period, customFrom, customTo, staff, variance, q].join('|')
+  const [pageFor, setPageFor] = useState(filterKey)
+  if (pageFor !== filterKey) { setPageFor(filterKey); setPage(1) } // back to page 1 when filters change
 
-  const closedMonthGroups = useMemo(() => {
+  const closedMonthGroups = (() => {
     const map = {}
-    for (const s of closedShifts) {
-      const key = s.date.slice(0, 7)
-      if (!map[key]) map[key] = []
-      map[key].push(s)
-    }
+    for (const s of closedShifts) (map[s.date.slice(0, 7)] ||= []).push(s)
     return Object.entries(map).sort(([a], [b]) => b.localeCompare(a))
-  }, [closedShifts])
+  })()
 
   const totalMonthPages = Math.ceil(closedMonthGroups.length / MONTHS_PER_PAGE)
   const paginatedMonthGroups = closedMonthGroups.slice((page - 1) * MONTHS_PER_PAGE, page * MONTHS_PER_PAGE)
+
+  // Day groups inside a month, newest day first, shifts in the order they ran.
+  // Day Total adds committed sales (each shift's own part). The day's cash
+  // result is its last shift's figure — that one covers the whole day.
+  const dayGroups = (monthShifts) => {
+    const map = {}
+    for (const s of monthShifts) (map[s.date] ||= []).push(s)
+    return Object.entries(map).sort(([a], [b]) => b.localeCompare(a)).map(([date, list]) => {
+      const ordered = [...list].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+      const last = ordered[ordered.length - 1]
+      return { date, list: ordered, total: list.reduce((t, s) => t + (s.totalAmount || 0), 0), result: last }
+    })
+  }
 
   const deleteMutation = useMutation({
     mutationFn: deleteShift,
@@ -450,16 +526,21 @@ export default function Shifts() {
     onReopen: () => setConfirmReopen({ id: s.id, originalDate: s.date, date: s.date }),
     onDelete: () => setConfirmDeleteId(s.id),
   })
+  const card = (s, extra = {}) => <ShiftCard key={s.id} s={s} isAdmin={isAdmin} canCommit={canCommit} {...shiftActions(s)} {...extra} />
+  const deleting = shifts.find((s) => s.id === confirmDeleteId)
 
   return (
-    <div>
+    <div className="max-w-[1400px] mx-auto">
       {/* Header */}
       <div className="flex items-center justify-between mb-5">
         <div>
-          <h2 className="text-lg font-bold tracking-tight">Shifts</h2>
-          <p className="text-xs text-gray-400 mt-0.5">
-            {openShifts.length > 0 && <span className="text-blue-500 font-medium">{openShifts.length} active · </span>}
-            {closedShifts.length} closed{period !== 'all' ? ' in period' : ''}
+          <div className="flex items-center gap-2.5">
+            <span className="w-3 h-7 rounded-full bg-gradient-to-b from-blue-600 to-indigo-600" />
+            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Shifts</h2>
+          </div>
+          <p className="text-xs font-semibold text-slate-400 mt-1">
+            {openShifts.length > 0 && <span className="text-blue-600">{openShifts.length} active · </span>}
+            {periodClosed.length} closed{period !== 'all' ? ' in period' : ''}
           </p>
         </div>
         {can('shift.create') && (
@@ -473,29 +554,64 @@ export default function Shifts() {
       {/* Period filter */}
       <div className="flex flex-wrap gap-2 mb-4">
         {PERIODS.map((p) => (
-          <button
-            key={p.key}
-            onClick={() => setPeriod(p.key)}
-            className={`px-4 py-1.5 rounded-full text-sm font-medium border transition-colors ${
-              period === p.key
-                ? 'bg-blue-600 text-white border-blue-600'
-                : 'bg-white text-gray-600 border-gray-200 hover:border-blue-300'
-            }`}
-          >
+          <button key={p.key} onClick={() => setPeriod(p.key)}
+            className={`px-4 py-1.5 rounded-full text-sm font-bold border transition-colors ${
+              period === p.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+            }`}>
             {p.label}
           </button>
         ))}
       </div>
 
-      {/* Custom date range */}
       {period === 'custom' && (
-        <div className="flex items-center gap-3 mb-4 p-3 rounded-lg bg-gray-50 border border-gray-200">
-          <label className="text-xs text-gray-500 font-medium">From</label>
+        <div className="flex items-center gap-3 mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <label className="text-xs text-slate-500 font-bold">From</label>
           <input type="date" className="input py-1 text-sm" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
-          <label className="text-xs text-gray-500 font-medium">To</label>
+          <label className="text-xs text-slate-500 font-bold">To</label>
           <input type="date" className="input py-1 text-sm" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
         </div>
       )}
+
+      {/* KPI summary — click a card to filter by it */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        <KpiCard icon={DollarSign} tone="slate" label="Period Sales" value={fmt(kpi.sales)}
+          sub={`${kpi.closed} closed${kpi.pending ? ` · ${kpi.pending} not counted yet` : ''}`}
+          active={variance === 'all' && filtersActive === false} onClick={() => setVariance('all')} />
+        <KpiCard icon={TrendingDown} tone="rose" label="Short Shifts" value={kpi.short}
+          sub={kpi.worstShort != null ? `Worst: ${fmt(Math.abs(kpi.worstShort))} short` : 'None'}
+          active={variance === 'SHORT'} onClick={() => setVariance(variance === 'SHORT' ? 'all' : 'SHORT')} />
+        <KpiCard icon={TrendingUp} tone="amber" label="Over Shifts" value={kpi.over}
+          sub={kpi.biggestOver != null ? `Largest: ${fmt(kpi.biggestOver)} over` : 'None'}
+          active={variance === 'OVER'} onClick={() => setVariance(variance === 'OVER' ? 'all' : 'OVER')} />
+        <KpiCard icon={CheckCircle2} tone="emerald" label="Balanced Shifts" value={kpi.balanced}
+          sub={kpi.closed ? `${Math.round((kpi.balanced / kpi.closed) * 100)}% of closed` : 'None'}
+          active={variance === 'BALANCED'} onClick={() => setVariance(variance === 'BALANCED' ? 'all' : 'BALANCED')} />
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3 mb-5 p-3 bg-white rounded-2xl border border-slate-200/90 shadow-sm">
+        {staffNames.length > 1 && (
+          <Chips label="Staff" value={staff} onChange={setStaff}
+            options={[{ key: 'all', label: 'All' }, ...staffNames.map((n) => ({ key: n, label: n }))]} />
+        )}
+        <Chips label="Cash" value={variance} onChange={setVariance} options={STATUS_FILTERS} />
+        <div className="relative">
+          <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search date, staff, shift, status…"
+            className="w-64 pl-8 pr-7 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20" />
+          {search && (
+            <button className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700" onClick={() => setSearch('')} title="Clear search"><X size={13} /></button>
+          )}
+        </div>
+        <label className="flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer select-none ml-auto">
+          <CalendarDays size={14} className="text-slate-400" />
+          Group by date
+          <button role="switch" aria-checked={groupByDate} onClick={() => setGroupByDate((g) => !g)}
+            className={`relative w-9 h-5 rounded-full transition-colors ${groupByDate ? 'bg-blue-600' : 'bg-slate-300'}`}>
+            <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${groupByDate ? 'translate-x-4' : ''}`} />
+          </button>
+        </label>
+      </div>
 
       {/* Create modal */}
       {showCreate && (
@@ -566,17 +682,39 @@ export default function Shifts() {
         )
       })()}
 
-      {/* Delete confirmation */}
+      {/* Delete confirmation — names the exact shift being removed */}
       {confirmDeleteId && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl p-6 max-w-sm w-full">
-            <h3 className="font-bold text-lg mb-1">Delete this shift?</h3>
-            <p className="text-gray-500 text-sm mb-5">All scan data and pack states will be permanently removed.</p>
-            <div className="flex gap-3">
-              <button className="btn-secondary flex-1" onClick={() => setConfirmDeleteId(null)} disabled={deleteMutation.isPending}>Cancel</button>
-              <button className="btn-danger flex-1" onClick={() => deleteMutation.mutate(confirmDeleteId)} disabled={deleteMutation.isPending}>
-                {deleteMutation.isPending ? 'Deleting…' : 'Yes, Delete'}
-              </button>
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4"
+          onMouseDown={(e) => { if (e.target === e.currentTarget && !deleteMutation.isPending) setConfirmDeleteId(null) }}>
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden">
+            <div className="h-1.5 bg-rose-500" />
+            <div className="p-6">
+              <div className="flex items-center gap-3 mb-3">
+                <span className="w-9 h-9 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center"><Trash2 size={17} /></span>
+                <h3 className="font-extrabold text-lg text-slate-900">Delete this shift?</h3>
+              </div>
+              {deleting && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 mb-3 text-sm">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <ShiftNameBadge tag={deleting.shiftTag} />
+                    <span className="font-semibold text-slate-600 tabular-nums">{prettyDate(deleting.date)}</span>
+                  </div>
+                  <div className="text-xs text-slate-500 font-medium mt-1.5">
+                    {deleting.status === 'OPEN' ? 'Open' : 'Committed'} · {fmt(deleting.totalAmount || 0)} · {deleting._count?.packStates ?? 0} packs
+                    {deleting.createdBy?.name ? ` · ${deleting.createdBy.name}` : ''}
+                  </div>
+                </div>
+              )}
+              <p className="text-slate-500 text-sm mb-5">All of its scans and pack data will be permanently removed. This can’t be undone.</p>
+              {deleteMutation.isError && (
+                <p className="text-rose-600 text-xs font-semibold mb-3">{deleteMutation.error?.response?.data?.error || 'Delete failed'}</p>
+              )}
+              <div className="flex gap-3">
+                <button className="btn-secondary flex-1" onClick={() => setConfirmDeleteId(null)} disabled={deleteMutation.isPending}>Cancel</button>
+                <button className="btn-danger flex-1" onClick={() => deleteMutation.mutate(confirmDeleteId)} disabled={deleteMutation.isPending}>
+                  {deleteMutation.isPending ? 'Deleting…' : 'Yes, Delete'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -584,21 +722,24 @@ export default function Shifts() {
 
       {isLoading ? (
         <div className="space-y-2">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-16 bg-gray-100 rounded-lg animate-pulse" />
-          ))}
+          {[1, 2, 3].map((i) => <div key={i} className="h-16 bg-slate-100 rounded-xl animate-pulse" />)}
         </div>
-      ) : openShifts.length === 0 && closedShifts.length === 0 ? (
-        <div className="text-center py-16 text-gray-400">
+      ) : visibleOpen.length === 0 && closedShifts.length === 0 ? (
+        <div className="text-center py-16 text-slate-400">
           <ScanLine size={32} className="mx-auto mb-3 opacity-30" />
-          {period === 'all' ? (
+          {filtersActive ? (
             <>
-              <p className="font-medium">No shifts yet</p>
+              <p className="font-semibold">No shifts match these filters</p>
+              <button className="text-xs font-bold text-blue-600 hover:text-blue-800 mt-2" onClick={clearFilters}>Clear filters</button>
+            </>
+          ) : period === 'all' ? (
+            <>
+              <p className="font-semibold">No shifts yet</p>
               <p className="text-xs mt-1">Create a shift to start scanning packs</p>
             </>
           ) : (
             <>
-              <p className="font-medium">No shifts in this period</p>
+              <p className="font-semibold">No shifts in this period</p>
               <p className="text-xs mt-1">Try selecting a different date range</p>
             </>
           )}
@@ -606,54 +747,61 @@ export default function Shifts() {
       ) : (
         <div className="space-y-5">
 
-          {/* Active (OPEN) shifts — always visible at the top */}
-          {openShifts.length > 0 && (
+          {/* Active (OPEN) shifts — always at the top */}
+          {visibleOpen.length > 0 && (
             <div>
               <div className="flex items-center gap-3 mb-2.5">
                 <div className="relative flex-shrink-0">
                   <div className="w-2 h-2 rounded-full bg-blue-500" />
                   <div className="absolute inset-0 rounded-full bg-blue-400 animate-ping opacity-60" />
                 </div>
-                <span className="text-[11px] font-bold text-blue-600 uppercase tracking-widest">Active</span>
+                <span className="text-[11px] font-extrabold text-blue-600 uppercase tracking-widest">Active</span>
                 <div className="flex-1 h-px bg-blue-100" />
-                <span className="text-xs text-blue-400">{openShifts.length} open</span>
+                <span className="text-xs font-semibold text-blue-400">{visibleOpen.length} open</span>
               </div>
-              <div className="space-y-2">
-                {openShifts.map((s) => (
-                  <ShiftCard key={s.id} s={s} user={user} isAdmin={isAdmin} canCommit={canCommit} {...shiftActions(s)} />
-                ))}
-              </div>
+              <div className="space-y-2">{visibleOpen.map((s) => card(s))}</div>
             </div>
           )}
 
-          {/* Closed shifts grouped by month */}
+          {/* Closed shifts by month (and by day when grouped) */}
           {paginatedMonthGroups.map(([monthKey, monthShifts]) => {
             const isExpanded = expandedMonths[monthKey] ?? (period !== 'all' || monthKey === currentMonthKey)
             const monthTotal = monthShifts.reduce((sum, s) => sum + (s.totalAmount || 0), 0)
             return (
               <div key={monthKey}>
-                {/* Month divider header */}
-                <button
-                  className="w-full flex items-center gap-3 mb-2.5 group"
-                  onClick={() => setExpandedMonths((p) => ({ ...p, [monthKey]: !isExpanded }))}
-                >
-                  <span className="text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap flex-shrink-0 group-hover:text-gray-600 transition-colors">
+                <button className="w-full flex items-center gap-3 mb-2.5 group"
+                  onClick={() => setExpandedMonths((p) => ({ ...p, [monthKey]: !isExpanded }))}>
+                  <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-widest whitespace-nowrap flex-shrink-0 group-hover:text-slate-600 transition-colors">
                     {monthLabel(monthKey)}
                   </span>
-                  <div className="flex-1 h-px bg-gray-200" />
-                  <span className="text-xs text-gray-400 flex-shrink-0 whitespace-nowrap">
+                  <div className="flex-1 h-px bg-slate-200" />
+                  <span className="text-xs font-semibold text-slate-400 flex-shrink-0 whitespace-nowrap tabular-nums">
                     {fmt(monthTotal)} · {monthShifts.length} shift{monthShifts.length !== 1 ? 's' : ''}
                   </span>
-                  <ChevronDown
-                    size={14}
-                    className={`text-gray-400 flex-shrink-0 transition-transform duration-200 ${isExpanded ? '' : '-rotate-90'}`}
-                  />
+                  <ChevronDown size={14} className={`text-slate-400 flex-shrink-0 transition-transform duration-200 ${isExpanded ? '' : '-rotate-90'}`} />
                 </button>
 
-                {isExpanded && (
-                  <div className="space-y-2">
-                    {monthShifts.map((s) => (
-                      <ShiftCard key={s.id} s={s} user={user} isAdmin={isAdmin} canCommit={canCommit} {...shiftActions(s)} />
+                {isExpanded && !groupByDate && <div className="space-y-2">{monthShifts.map((s) => card(s))}</div>}
+
+                {isExpanded && groupByDate && (
+                  <div className="space-y-3">
+                    {dayGroups(monthShifts).map((d) => (
+                      <div key={d.date} className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-2.5">
+                        <div className="flex items-center gap-3 px-1.5 pb-2">
+                          <CalendarDays size={14} className="text-slate-400" />
+                          <span className="text-sm font-extrabold text-slate-800">{prettyDate(d.date)}</span>
+                          <span className="text-xs font-semibold text-slate-400">{d.list.length} shift{d.list.length !== 1 ? 's' : ''}</span>
+                          <div className="flex-1" />
+                          {d.result.overShortStatus && (
+                            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500"
+                              title="The day's cash result — from its last shift, which covers the whole day">
+                              Day result <VarianceBadge value={d.result.overShort} status={d.result.overShortStatus} compact />
+                            </span>
+                          )}
+                          <span className="text-xs font-semibold text-slate-500">Day Total <span className="text-sm font-extrabold text-slate-900 tabular-nums">{fmt(d.total)}</span></span>
+                        </div>
+                        <div className="space-y-2">{d.list.map((s) => card(s, { showDate: false }))}</div>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -664,25 +812,15 @@ export default function Shifts() {
           {/* Pagination */}
           {totalMonthPages > 1 && (
             <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-gray-400">
+              <span className="text-xs text-slate-400">
                 Page {page} of {totalMonthPages} · {closedMonthGroups.length} month{closedMonthGroups.length !== 1 ? 's' : ''}
               </span>
               <div className="flex items-center gap-1">
-                <button
-                  onClick={() => setPage(p => p - 1)}
-                  disabled={page === 1}
-                  className="px-2.5 py-1 text-xs rounded border border-gray-200 disabled:opacity-40 hover:bg-gray-50 transition-colors"
-                >
-                  ←
-                </button>
-                <span className="px-2 text-xs text-gray-500 tabular-nums">{page} / {totalMonthPages}</span>
-                <button
-                  onClick={() => setPage(p => p + 1)}
-                  disabled={page === totalMonthPages}
-                  className="px-2.5 py-1 text-xs rounded border border-gray-200 disabled:opacity-40 hover:bg-gray-50 transition-colors"
-                >
-                  →
-                </button>
+                <button onClick={() => setPage((p) => p - 1)} disabled={page === 1}
+                  className="px-2.5 py-1 text-xs rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50 transition-colors">←</button>
+                <span className="px-2 text-xs text-slate-500 tabular-nums">{page} / {totalMonthPages}</span>
+                <button onClick={() => setPage((p) => p + 1)} disabled={page === totalMonthPages}
+                  className="px-2.5 py-1 text-xs rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50 transition-colors">→</button>
               </div>
             </div>
           )}
