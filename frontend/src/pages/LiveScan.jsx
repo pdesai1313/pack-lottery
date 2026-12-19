@@ -691,18 +691,12 @@ export default function LiveScan() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['shifts', shiftId, 'packstates'] }),
   })
 
-  function getMode(psId) { return rowInputs[psId]?.mode || 'scanner' }
-  function setMode(psId, mode) {
-    setRowInputs((p) => ({ ...p, [psId]: { ...p[psId], mode } }))
-    setTimeout(() => inputRefs.current[psId]?.focus(), 50)
-  }
   function getValue(psId) { return rowInputs[psId]?.value || '' }
   function setValue(psId, value) { setRowInputs((p) => ({ ...p, [psId]: { ...p[psId], value } })) }
 
   function submit(ps, idx, rawValue) {
     const val = rawValue.trim()
     if (!val) return
-    const mode = getMode(ps.id)
     // A scanned barcode goes to the server whole: it extracts the same 3-digit
     // ticket number (identical shift math) and keeps the barcode, which is how
     // activated books get their game and book number. Typed numbers go as-is.
@@ -858,23 +852,22 @@ export default function LiveScan() {
               <tr className="border-l-4 border-l-transparent">
                 <th className={`${th} w-10 text-center`}>#</th>
                 <th className={`${th} w-[120px] text-left`}>Pack</th>
-                <th className={`${th} min-w-[150px] text-left`}>Settlement</th>
+                <th className={`${th} min-w-[120px] text-left`}>Settlement</th>
                 <th className={`${th} w-14 text-center`}>Size</th>
                 <th className={`${th} w-[72px] text-center`}>Price</th>
                 <th className={`${th} w-[72px] text-center`}>Start</th>
-                <th className={`${th} w-40 text-left`}>Scan</th>
+                <th className={`${th} w-44 text-left`}>Scan / Enter #</th>
                 <th className={`${th} w-16 text-center`}>End</th>
                 <th className={`${th} w-16 text-center`}>Units</th>
                 <th className={`${th} w-24 text-right`}>Amount</th>
-                <th className={`${th} w-32 text-center`}>Mode</th>
-                <th className={`${th} w-28 text-right`}>Flags</th>
+                <th className={`${th} w-40 text-right`}>Flags</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-100">
               {visiblePackStates.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="text-center text-slate-400 text-sm font-semibold py-12">
+                  <td colSpan={11} className="text-center text-slate-400 text-sm font-semibold py-12">
                     No packs match this filter.
                   </td>
                 </tr>
@@ -886,11 +879,10 @@ export default function LiveScan() {
                 const hasWarning = flags.length > 0 && !hasError
                 const isScanned = ps.endTicket != null
                 const isActive  = activeRow === ps.id
-                const mode = getMode(ps.id)
                 const liveVal = getValue(ps.id)
 
                 const liveExtracted = liveVal && isBarcode(liveVal) ? extractFromBarcode(liveVal) : liveVal || null
-                const displayEnd = ps.endTicket ?? (liveVal && mode === 'scanner' ? liveExtracted : null)
+                const displayEnd = ps.endTicket ?? (liveVal ? liveExtracted : null)
 
                 // Row accent + tint. The focused row keeps a blue highlight so
                 // the operator can see where the next scan will land.
@@ -926,7 +918,7 @@ export default function LiveScan() {
                     </td>
 
                     {/* Settlement: the book scanned in this bin, settled (billed) by the lottery */}
-                    <td className="px-3 py-2.5 min-w-[150px]">
+                    <td className="px-3 py-2.5 min-w-[120px]">
                       {ps.settlement ? (
                         <div title={settlementTip(ps.settlement)}>
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-extrabold whitespace-nowrap">
@@ -1000,18 +992,19 @@ export default function LiveScan() {
                     </td>
 
                     {/* Scan */}
-                    <td className="px-3 py-2 w-40">
+                    <td className="px-3 py-2 w-44">
                       {isClosed ? (
-                        <span className="text-xs font-semibold text-slate-500 tabular-nums truncate block max-w-[140px]" title={ps.rawBarcode || ''}>
+                        <span className="text-xs font-semibold text-slate-500 tabular-nums truncate block max-w-[160px]" title={ps.rawBarcode || ''}>
                           {ps.rawBarcode || '—'}
                         </span>
-                      ) : mode === 'scanner' ? (
+                      ) : (
                         <div>
                           <input
                             ref={(el) => (inputRefs.current[ps.id] = el)}
                             className={`w-36 lg:w-40 ${scanInputBase} ${scanInputState(hasError, isScanned)}`}
                             type="text"
-                            placeholder="Scan barcode…"
+                            inputMode="numeric"
+                            placeholder="Scan or type ticket #…"
                             value={liveVal}
                             onChange={(e) => setValue(ps.id, e.target.value)}
                             onFocus={() => setActiveRow(ps.id)}
@@ -1024,8 +1017,6 @@ export default function LiveScan() {
                             </p>
                           )}
                         </div>
-                      ) : (
-                        <span className="text-slate-400 text-xs font-semibold italic">manual mode</span>
                       )}
                       {rowErrors[ps.id] && (
                         <p className="text-rose-700 text-[10px] font-bold mt-1 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-md">
@@ -1036,21 +1027,7 @@ export default function LiveScan() {
 
                     {/* End */}
                     <td className="px-3 py-2.5 w-16 text-center">
-                      {isClosed || mode === 'scanner' ? (
-                        <span className={`text-sm font-extrabold tabular-nums ${endColor}`}>{displayEnd ?? '—'}</span>
-                      ) : (
-                        <input
-                          ref={(el) => (inputRefs.current[ps.id] = el)}
-                          className={`w-16 text-center ${scanInputBase} ${scanInputState(hasError, isScanned)}`}
-                          type="text"
-                          placeholder="#"
-                          value={liveVal}
-                          onChange={(e) => setValue(ps.id, e.target.value)}
-                          onFocus={() => setActiveRow(ps.id)}
-                          onBlur={(e) => { setActiveRow(null); handleBlur(e, ps, idx) }}
-                          onKeyDown={(e) => handleKeyDown(e, ps, idx)}
-                        />
-                      )}
+                      <span className={`text-sm font-extrabold tabular-nums ${endColor}`}>{displayEnd ?? '—'}</span>
                     </td>
 
                     {/* Units */}
@@ -1071,32 +1048,8 @@ export default function LiveScan() {
                       {ps.computedAmount != null ? fmt(ps.computedAmount) : '—'}
                     </td>
 
-                    {/* Mode */}
-                    <td className="px-3 py-2.5 w-32 text-center">
-                      {!isClosed && (
-                        <div className="inline-flex bg-slate-100 p-0.5 rounded-xl border border-slate-200/90 text-xs">
-                          <button
-                            className={`px-2.5 py-1 rounded-lg transition-colors ${
-                              mode === 'scanner' ? 'bg-blue-600 text-white font-extrabold shadow-sm' : 'text-slate-600 font-bold hover:bg-white'
-                            }`}
-                            onClick={() => setMode(ps.id, 'scanner')}
-                          >
-                            Scan
-                          </button>
-                          <button
-                            className={`px-2.5 py-1 rounded-lg transition-colors ${
-                              mode === 'manual' ? 'bg-indigo-600 text-white font-extrabold shadow-sm' : 'text-slate-600 font-bold hover:bg-white'
-                            }`}
-                            onClick={() => setMode(ps.id, 'manual')}
-                          >
-                            Manual
-                          </button>
-                        </div>
-                      )}
-                    </td>
-
                     {/* Flags */}
-                    <td className="px-3 py-2.5 w-28 text-right">
+                    <td className="px-3 py-2.5 w-40 text-right">
                       <div className="flex gap-1 flex-wrap justify-end">
                         {isDummyScan(ps.rawBarcode) && (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap bg-slate-100 text-slate-600 border-slate-300"
@@ -1140,7 +1093,7 @@ export default function LiveScan() {
                     <span className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 rounded-md text-xs font-extrabold bg-violet-100 text-violet-900 tabular-nums">{totalUnits}</span>
                   </td>
                   <td className="px-3 py-3 text-sm font-extrabold text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmt(totalAmount)}</td>
-                  <td colSpan={2} />
+                  <td />
                 </tr>
               </tfoot>
             )}
