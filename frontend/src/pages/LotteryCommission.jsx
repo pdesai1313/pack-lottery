@@ -9,6 +9,7 @@ import {
 import KpiStrip from '../components/commission/KpiStrip'
 import CommissionToolbar from '../components/commission/CommissionToolbar'
 import WeekDetail from '../components/commission/WeekDetail'
+import DayDate from '../components/DayDate'
 
 const PAGE_SIZES = [5, 12, 26, 52]
 
@@ -317,7 +318,7 @@ export default function LotteryCommission() {
                         >
                           <td className={`px-3 ${rowPad} text-xs font-semibold whitespace-nowrap sticky left-0 z-10 border-b border-gray-100 ${isOpen ? 'bg-blue-50' : stickyBg} shadow-[2px_0_4px_-2px_rgba(0,0,0,0.12)]`}>
                             <span className="text-gray-400 mr-1.5 inline-block w-2">{isOpen ? '▼' : '▶'}</span>
-                            {row.weekEnding}
+                            <DayDate date={row.weekEnding} />
                           </td>
                           {cols.map((c, i) => {
                             const v = c.get(row, m)

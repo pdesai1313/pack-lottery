@@ -7,6 +7,8 @@ import BankDeposits from '../components/BankDeposits'
 import InstantSettlement from '../components/InstantSettlement'
 import useSettlementSync from '../hooks/useSettlementSync'
 import { useAuth } from '../context/AuthContext'
+import DayDate from '../components/DayDate'
+import ShiftNameBadge from '../components/ShiftNameBadge'
 
 // Negative amounts read "-$66.00", never "$-66.00".
 function fmt(n) {
@@ -190,6 +192,7 @@ function ActivatedBooks({ rows }) {
   const [onlyMismatch, setOnlyMismatch] = useState(false)
   const [settleFilter, setSettleFilter] = useState('all') // all | settled | open
   const [showAll, setShowAll] = useState(false)
+  const [groupByDate, setGroupByDate] = useState(true)
   const settledCount = rows.filter((r) => r.settlement).length
   const mismatches = rows.filter((r) => r.matchesBin === false).length
   const soldWhole = rows.filter((r) => r.soldWhole).length
@@ -198,6 +201,13 @@ function ActivatedBooks({ rows }) {
     .filter((r) => !onlyMismatch || r.matchesBin === false)
     .filter((r) => settleFilter === 'all' || (settleFilter === 'settled' ? r.settlement : !r.settlement))
   const shown = showAll ? visible : visible.slice(0, 10)
+  // Day headers summarise the whole day in the current filter, even when only
+  // part of it fits in the first 10 rows.
+  const dayTotals = visible.reduce((m, r) => {
+    const t = m.get(r.date) || { count: 0, value: 0 }
+    m.set(r.date, { count: t.count + 1, value: t.value + r.bookValue })
+    return m
+  }, new Map())
   const th = 'px-3 py-3 text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap'
 
   return (
@@ -223,6 +233,15 @@ function ActivatedBooks({ rows }) {
                 </button>
               ))}
             </div>
+            <button
+              onClick={() => setGroupByDate((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold transition-colors ${
+                groupByDate ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+              title="Group books under a header for each day"
+            >
+              Group by date
+            </button>
             {mismatches > 0 && (
               <button
                 onClick={() => setOnlyMismatch((v) => !v)}
@@ -253,8 +272,8 @@ function ActivatedBooks({ rows }) {
             <table className="w-full text-sm">
               <thead className="bg-gradient-to-r from-slate-100 via-indigo-50/60 to-slate-100 border-b-2 border-slate-200 text-slate-700">
                 <tr>
-                  <th className={`${th} text-left border-l-4 border-l-transparent`}>Date</th>
-                  <th className={`${th} text-left`}>Shift</th>
+                  <th className={`${th} text-left border-l-4 border-l-transparent`}>{groupByDate ? 'Shift' : 'Date'}</th>
+                  {!groupByDate && <th className={`${th} text-left`}>Shift</th>}
                   <th className={`${th} text-left`}>Bin</th>
                   <th className={`${th} text-left`}>Game</th>
                   <th className={`${th} text-left`}>Book #</th>
@@ -267,13 +286,26 @@ function ActivatedBooks({ rows }) {
               </thead>
               <tbody>
                 {shown.map((r, i) => (
-                  <tr key={`${r.shiftId}-${r.bin || 'sold'}-${i}`} className={`border-b border-slate-100 ${
+                  <Fragment key={`${r.shiftId}-${r.bin || 'sold'}-${i}`}>
+                  {groupByDate && (i === 0 || shown[i - 1].date !== r.date) && (
+                    <tr className="bg-slate-50 border-b border-slate-200">
+                      <td colSpan={9} className="px-3 py-2 border-l-4 border-l-indigo-400">
+                        <div className="flex items-center justify-between gap-3">
+                          <DayDate date={r.date} className="text-xs font-extrabold text-slate-900" />
+                          <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                            {dayTotals.get(r.date).count} book{dayTotals.get(r.date).count !== 1 ? 's' : ''} · <span className="font-extrabold text-slate-800">{fmt(dayTotals.get(r.date).value)}</span>
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  <tr className={`border-b border-slate-100 ${
                     r.matchesBin === false ? 'bg-amber-50/40' : r.settlement ? 'bg-teal-50/70 hover:bg-teal-50' : 'hover:bg-slate-50/60'
                   }`}>
                     <td className={`px-3 py-2.5 text-xs font-extrabold text-slate-900 tabular-nums whitespace-nowrap border-l-4 ${
                       r.matchesBin === false ? 'border-l-amber-400' : r.settlement ? 'border-l-teal-500' : r.matchesBin ? 'border-l-emerald-500' : 'border-l-transparent'
-                    }`}>{r.date}</td>
-                    <td className="px-3 py-2.5 text-xs font-semibold text-slate-500 whitespace-nowrap">{r.shiftTag}</td>
+                    }`}>{groupByDate ? <ShiftNameBadge tag={r.shiftTag} /> : <DayDate date={r.date} />}</td>
+                    {!groupByDate && <td className="px-3 py-2.5 whitespace-nowrap"><ShiftNameBadge tag={r.shiftTag} /></td>}
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       {r.soldWhole ? (
                         <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-extrabold" title="Whole book sold over the counter — never put in a bin">
@@ -329,6 +361,7 @@ function ActivatedBooks({ rows }) {
                       )}
                     </td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -661,7 +694,7 @@ export default function Reports() {
                   title="Show this day in the breakdown"
                 >
                   <span className="flex items-center gap-1.5 text-[11px] font-bold text-rose-700">
-                    <AlertTriangle size={12} strokeWidth={2.5} /> Worst shortage · <span className="tabular-nums">{audit.worst.date}</span>
+                    <AlertTriangle size={12} strokeWidth={2.5} /> Worst shortage · <DayDate date={audit.worst.date} />
                   </span>
                   <span className="text-xs font-extrabold text-rose-700 tabular-nums">{fmt(audit.worst.overallTotal)}</span>
                 </button>
@@ -770,7 +803,7 @@ export default function Reports() {
                           <td className={`px-3 py-2.5 text-xs font-extrabold text-slate-900 whitespace-nowrap tabular-nums sticky left-0 z-[1] bg-white group-hover:bg-blue-50 border-l-4 ${statusAccent(d.overallTotal)}`}>
                             <span className="flex items-center gap-1.5">
                               <ChevronRight size={13} strokeWidth={2.5} className={`text-slate-400 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-                              {d.date}
+                              <DayDate date={d.date} />
                             </span>
                           </td>
                           <td className="px-3 py-2.5 text-xs whitespace-nowrap">

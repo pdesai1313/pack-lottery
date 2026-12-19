@@ -10,6 +10,7 @@ import StatusPill, { Tooltip, statusMeta } from '../components/StatusPill'
 import { useAuth } from '../context/AuthContext'
 import ShiftNameBadge from '../components/ShiftNameBadge'
 import { shiftName } from '../lib/shiftName'
+import DayDate from '../components/DayDate'
 
 function extractFromBarcode(raw) {
   const trimmed = raw.trim()
@@ -577,7 +578,7 @@ function CommitDialog({ shift, shiftId, packStates, instantSale, totalUnits, sca
           <div>
             <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">Commit shift</h3>
             <div className="flex items-center gap-2 text-xs text-slate-500 font-semibold mt-0.5">
-              <span className="tabular-nums">{shift.date}</span>
+              <DayDate date={shift.date} />
               <ShiftNameBadge tag={shift.shiftTag} />
             </div>
           </div>
@@ -860,7 +861,7 @@ export default function LiveScan() {
             {isClosed && <StatusPill status="CLOSED" />}
           </div>
           <div className="flex items-center gap-2 text-sm text-slate-500 font-semibold">
-            <span className="tabular-nums">{shift.date}</span>
+            <DayDate date={shift.date} />
             <ShiftNameEditor shift={shift} shiftId={shiftId} canEdit={!isClosed && can('shift.create')} />
           </div>
         </div>

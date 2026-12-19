@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2, RefreshCw, Trash2, Search, AlertTriangle, CheckCircle2, X } from 'lucide-react'
 import { fetchPosData, getPosImports, savePosImport, deletePosImport } from '../api/pos'
+import DayDate from '../components/DayDate'
 
 // All POS amounts are stored in CENTS. Over/Short = cash on hand − POS cash.
 
@@ -577,7 +578,7 @@ export default function PosImport() {
                 return (
                   <tr key={e.id} className="group border-b border-slate-100 hover:bg-blue-50/40 transition-colors">
                     <td className={`px-3 py-2.5 text-xs font-extrabold text-slate-900 whitespace-nowrap tabular-nums border-l-4 ${accent}`}>
-                      {e.date} <span className="font-semibold text-slate-400">{new Date(`${e.date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' })}</span>
+                      <DayDate date={e.date} />
                     </td>
                     <td className={`${td} font-extrabold text-slate-900`}>{fmt(e.total)}</td>
                     {visibleTenders.map((tn) => (

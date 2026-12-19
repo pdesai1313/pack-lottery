@@ -7,6 +7,7 @@ import { getShifts, getShiftIndex, createShift, deleteShift, reopenShift } from 
 import { useAuth } from '../context/AuthContext'
 import ShiftNameBadge from '../components/ShiftNameBadge'
 import { shiftName } from '../lib/shiftName'
+import DayDate from '../components/DayDate'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -282,7 +283,7 @@ function ShiftCard({ s, isAdmin, canCommit, showDate = true, onScan, onCommit, o
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <ShiftNameBadge tag={s.shiftTag} />
-            {showDate && <span className="text-xs font-semibold text-slate-500 tabular-nums">{s.date}</span>}
+            {showDate && <DayDate date={s.date} className="text-xs font-semibold text-slate-500" />}
             {isOpen && <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-blue-100 text-blue-700">LIVE</span>}
           </div>
           <div className="text-xs text-slate-400 font-medium mt-1 flex items-center gap-1">
@@ -620,7 +621,7 @@ export default function Shifts() {
                 />
                 {dateChanged && (
                   <p className="text-xs text-blue-600 mt-1.5">
-                    Date will change from <strong>{confirmReopen.originalDate}</strong> to <strong>{confirmReopen.date}</strong>.
+                    Date will change from <strong><DayDate date={confirmReopen.originalDate} /></strong> to <strong><DayDate date={confirmReopen.date} /></strong>.
                     Start tickets will be recalculated at commit time.
                   </p>
                 )}

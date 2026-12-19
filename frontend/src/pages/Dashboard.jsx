@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { getShifts } from '../api/shifts'
 import { getReport } from '../api/reports'
 import { getAuditLogs } from '../api/audit'
+import DayDate from '../components/DayDate'
 
 // Local calendar day — toISOString() is UTC, which is already tomorrow after 7pm Eastern.
 function today() {
@@ -173,7 +174,7 @@ export default function Dashboard() {
               <div key={s.id} className="px-5 py-3 flex items-center justify-between">
                 <div>
                   <p className="text-sm font-semibold text-gray-800">{s.shiftTag}</p>
-                  <p className="text-xs text-gray-400">{s.date} · {s._count?.packStates ?? 0} packs</p>
+                  <p className="text-xs text-gray-400"><DayDate date={s.date} /> · {s._count?.packStates ?? 0} packs</p>
                 </div>
                 <button
                   className="btn-primary btn-sm"

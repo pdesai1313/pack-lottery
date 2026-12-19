@@ -1,5 +1,6 @@
 import { money, metrics } from '../../lib/commission'
 import AgentTable from './AgentTable'
+import DayDate from '../DayDate'
 
 // The portal's own line items, named as they appear on the invoice so a row
 // can be checked against gemr.masslottery.com without translation.
@@ -60,7 +61,7 @@ export default function WeekDetail({ row, colSpan }) {
 
           <div>
             <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-1.5">
-              Agent Information — week ending {row.weekEnding}
+              Agent Information — week ending <DayDate date={row.weekEnding} />
             </p>
             <div className="rounded-lg border border-gray-200 bg-white overflow-hidden">
               <AgentTable totals={metrics(row)} dense />
