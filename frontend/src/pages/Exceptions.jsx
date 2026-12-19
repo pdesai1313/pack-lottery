@@ -72,7 +72,7 @@ export default function Exceptions() {
             )}
             <button
               className="btn-secondary btn-sm mt-2"
-              onClick={() => navigate(`/shifts/${shiftId}/commit`)}
+              onClick={() => navigate(`/shifts/${shiftId}/scan?commit=1`)}
             >
               Go to Commit →
             </button>

@@ -1,8 +1,8 @@
 import { useRef, useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Pencil } from 'lucide-react'
-import { getShiftPackStates, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale, lookupGame } from '../api/shifts'
+import { ChevronRight, Pencil, Download, ArrowLeft } from 'lucide-react'
+import { getShifts, getShiftPackStates, commitShift, exportCsv, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale, lookupGame } from '../api/shifts'
 import { getDummies } from '../api/settings_dummies'
 import useSettlementSync from '../hooks/useSettlementSync'
 import { isError } from '../components/FlagBadge'
@@ -467,6 +467,153 @@ function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales,
   )
 }
 
+// ── Commit dialog ─────────────────────────────────────────────────────────────
+// Final review before locking the shift: totals, anything blocking the commit,
+// and a note for every flagged pack (required for errors, optional for
+// warnings). Notes live in the parent so closing the dialog doesn't lose them.
+
+function CommitDialog({ shift, shiftId, packStates, instantSale, totalUnits, scannedCount, overrides, setOverrides, onClose }) {
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const [error, setError] = useState('')
+
+  const { data: allShifts = [] } = useQuery({ queryKey: ['shifts'], queryFn: getShifts })
+  const openEarlier = allShifts.filter((s) => s.date === shift.date && s.status === 'OPEN' && s.id < shiftId)
+
+  const flagged = packStates
+    .filter((ps) => (ps.flags || []).length > 0)
+    .sort((a, b) => Number(b.flags.some(isError)) - Number(a.flags.some(isError)))
+  const needsNote = flagged.filter((ps) => ps.flags.some(isError) && !overrides[ps.id]?.trim())
+  const unscanned = packStates.length - scannedCount
+
+  const commitMutation = useMutation({
+    mutationFn: () => commitShift(shiftId, packStates.map((ps) => ({
+      packStateId: ps.id,
+      overrideReason: overrides[ps.id]?.trim() || null,
+    }))),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['shifts'] })
+      navigate('/shifts')
+    },
+    onError: (e) => setError(e.response?.data?.error || 'Commit failed'),
+  })
+  const pending = commitMutation.isPending
+
+  useEffect(() => {
+    function onKey(e) { if (e.key === 'Escape' && !pending) onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pending, onClose])
+
+  const blocked = openEarlier.length > 0 || needsNote.length > 0
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-[2px]" onMouseDown={(e) => { if (e.target === e.currentTarget && !pending) onClose() }}>
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-2xl overflow-hidden">
+        <div className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-500 shrink-0" />
+
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-4 shrink-0">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">Commit shift</h3>
+            <div className="flex items-center gap-2 text-xs text-slate-500 font-semibold mt-0.5">
+              <span className="tabular-nums">{shift.date}</span>
+              <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/80 font-bold px-2 py-0.5 rounded-md">{shift.shiftTag}</span>
+            </div>
+          </div>
+          <button className="text-slate-400 hover:text-slate-700 text-lg leading-none px-1" onClick={onClose} disabled={pending} title="Close">✕</button>
+        </div>
+
+        <div className="px-5 py-4 space-y-4 overflow-y-auto">
+          {/* Totals */}
+          <div className="flex gap-2 flex-wrap">
+            <KpiPill theme="blue" label="Scanned" value={`${scannedCount} / ${packStates.length}`} />
+            <KpiPill theme="violet" label="Units" value={totalUnits} />
+            <KpiPill theme="emerald" label="Instant Sale" value={fmt(instantSale)} />
+          </div>
+
+          {/* Blockers & notices */}
+          {openEarlier.length > 0 && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold px-3 py-2.5">
+              {openEarlier.map((s) => s.shiftTag).join(', ')} on {shift.date} {openEarlier.length === 1 ? 'is' : 'are'} still open. Commit {openEarlier.length === 1 ? 'it' : 'them'} first, so start tickets carry over in order.
+            </div>
+          )}
+          {unscanned > 0 && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold px-3 py-2.5">
+              {unscanned} pack{unscanned !== 1 ? 's have' : ' has'} no end scan yet. Check before committing.
+            </div>
+          )}
+
+          {/* Flagged packs */}
+          {flagged.length === 0 ? (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold px-3 py-2.5">
+              No flagged packs. Everything is ready to commit.
+            </div>
+          ) : (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">Flagged packs · {flagged.length}</p>
+                {needsNote.length > 0 && (
+                  <span className="text-[11px] font-extrabold text-rose-600">{needsNote.length} need{needsNote.length === 1 ? 's' : ''} a note</span>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+                {flagged.map((ps) => {
+                  const hasError = ps.flags.some(isError)
+                  const missing = hasError && !overrides[ps.id]?.trim()
+                  return (
+                    <div key={ps.id} className={`px-3 py-2.5 border-l-4 ${hasError ? 'border-l-rose-500 bg-rose-50/50' : 'border-l-amber-400 bg-amber-50/30'}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-extrabold text-slate-900 tabular-nums">
+                            {ps.pack.packId}
+                            <span className="ml-2 text-[11px] font-semibold text-slate-500">{ps.pack.gameName || `$${ps.pack.ticketValue.toFixed(0)} Pack`}</span>
+                          </p>
+                          <p className="text-[11px] font-semibold text-slate-500 tabular-nums mt-0.5">
+                            {ps.startTicket ?? '—'} → {ps.endTicket ?? '—'} · {ps.computedUnits ?? '—'} units · {ps.computedAmount != null ? fmt(ps.computedAmount) : '—'}
+                          </p>
+                        </div>
+                        <div className="flex gap-1 flex-wrap justify-end">
+                          {ps.flags.map((f) => <FlagPill key={f} flag={f} />)}
+                        </div>
+                      </div>
+                      <input
+                        className={`mt-2 w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-4 ${
+                          missing ? 'border-rose-300 bg-white focus:border-rose-600 focus:ring-rose-500/20' : 'border-slate-200 bg-white focus:border-blue-600 focus:ring-blue-500/20'
+                        }`}
+                        placeholder={hasError ? 'Reason (required) — why is this OK to commit?' : 'Note (optional)'}
+                        value={overrides[ps.id] || ''}
+                        onChange={(e) => setOverrides((p) => ({ ...p, [ps.id]: e.target.value }))}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {error && <p className="text-rose-600 text-xs font-semibold">{error}</p>}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-3 shrink-0">
+          <p className="text-[11px] font-semibold text-slate-500">This locks the shift. An admin can reopen it if corrections are needed.</p>
+          <div className="flex gap-2 shrink-0">
+            <button className="btn-secondary btn-sm font-bold" onClick={onClose} disabled={pending}>Cancel</button>
+            <button
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-extrabold shadow-md shadow-blue-600/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
+              disabled={blocked || pending}
+              onClick={() => { setError(''); commitMutation.mutate() }}
+            >
+              {pending ? 'Committing…' : 'Commit Shift'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function LiveScan() {
@@ -485,6 +632,14 @@ export default function LiveScan() {
   const [panelOpen, setPanelOpen] = useState(true)
   const [editingStart, setEditingStart] = useState({})
   const [activeRow, setActiveRow] = useState(null)
+  const [overrides, setOverrides] = useState({})
+  // /shifts/:id/scan?commit=1 (the Shifts list "Commit" button) opens the
+  // commit dialog straight away.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [showCommit, setShowCommit] = useState(searchParams.get('commit') === '1')
+  useEffect(() => {
+    if (searchParams.has('commit')) setSearchParams({}, { replace: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- strip the flag once, on arrival
 
   const inputRefs = useRef({})
   const justPressedEnter = useRef({}) // prevents blur from double-submitting after Enter
@@ -595,6 +750,7 @@ export default function LiveScan() {
   )
 
   const isClosed = shift.status === 'CLOSED'
+  const openCommit = () => setShowCommit(true)
   const scannedCount = packStates.filter((ps) => ps.endTicket != null).length
   const totalUnits = packStates.reduce((s, ps) => s + (ps.computedUnits || 0), 0)
   const totalAmount = packStates.reduce((s, ps) => s + (ps.computedAmount || 0), 0)
@@ -621,12 +777,32 @@ export default function LiveScan() {
 
   return (
     <div className="max-w-[1600px] w-full mx-auto">
+      {showCommit && !isClosed && canCommit && (
+        <CommitDialog
+          shift={shift}
+          shiftId={shiftId}
+          packStates={packStates}
+          instantSale={totalAmount + bookTotal}
+          totalUnits={totalUnits}
+          scannedCount={scannedCount}
+          overrides={overrides}
+          setOverrides={setOverrides}
+          onClose={() => setShowCommit(false)}
+        />
+      )}
+
       {/* ── Page header ───────────────────────────────────────────────────── */}
+      <button
+        className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-blue-700 mb-2"
+        onClick={() => navigate('/shifts')}
+      >
+        <ArrowLeft size={13} strokeWidth={2.5} /> Shifts
+      </button>
       <div className="flex items-start justify-between mb-4 gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5 mb-1.5">
             <span className="w-3 h-7 rounded-full bg-gradient-to-b from-blue-600 to-indigo-600" />
-            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Live Scan</h2>
+            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">{isClosed ? 'Shift Summary' : 'Live Scan'}</h2>
             {isClosed && <StatusPill status="CLOSED" />}
           </div>
           <div className="flex items-center gap-2 text-sm text-slate-500 font-semibold">
@@ -634,14 +810,20 @@ export default function LiveScan() {
             <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-xs font-bold px-2.5 py-0.5 rounded-md">{shift.shiftTag}</span>
           </div>
         </div>
-        {!isClosed && canCommit && (
+        <div className="flex items-center gap-2 flex-shrink-0">
           <button
-            className="btn-secondary btn-sm flex-shrink-0 font-bold"
-            onClick={() => navigate(`/shifts/${shiftId}/commit`)}
+            className="btn-secondary btn-sm font-bold inline-flex items-center gap-1.5"
+            onClick={() => exportCsv(shiftId, `shift-${shiftId}-${shift.date}-${shift.shiftTag}.csv`)}
+            title="Download this shift as CSV"
           >
-            Review &amp; Commit →
+            <Download size={13} strokeWidth={2.5} /> CSV
           </button>
-        )}
+          {!isClosed && canCommit && (
+            <button className="btn-secondary btn-sm font-bold" onClick={openCommit}>
+              Review &amp; Commit →
+            </button>
+          )}
+        </div>
       </div>
 
       {/* ── KPI pills ─────────────────────────────────────────────────────── */}
@@ -923,6 +1105,11 @@ export default function LiveScan() {
                         {flags.length === 0 && isScanned && <FlagPill flag="OK" />}
                         {flags.map((f) => <FlagPill key={f} flag={f} />)}
                       </div>
+                      {isClosed && ps.overrideReason && (
+                        <p className="mt-1 text-[10px] font-semibold text-slate-500 italic max-w-[200px] ml-auto truncate" title={ps.overrideReason}>
+                          “{ps.overrideReason}”
+                        </p>
+                      )}
                       {(() => {
                         // A new real book: show what it is, and whether the bin's
                         // setup will change to it when the shift is committed.
@@ -981,7 +1168,7 @@ export default function LiveScan() {
             scannedSale={totalAmount}
             bookSales={bookSales}
             canCommit={canCommit}
-            onCommit={() => navigate(`/shifts/${shiftId}/commit`)}
+            onCommit={openCommit}
           />
         </div>
       </div>

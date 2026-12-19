@@ -382,8 +382,8 @@ export default function Shifts() {
 
   const shiftActions = (s) => ({
     onScan:   () => navigate(`/shifts/${s.id}/scan`),
-    onCommit: () => navigate(`/shifts/${s.id}/commit`),
-    onView:   () => navigate(`/shifts/${s.id}/commit`),
+    onCommit: () => navigate(`/shifts/${s.id}/scan?commit=1`),
+    onView:   () => navigate(`/shifts/${s.id}/scan`),
     onReopen: () => setConfirmReopen({ id: s.id, originalDate: s.date, date: s.date }),
     onDelete: () => setConfirmDeleteId(s.id),
   })
