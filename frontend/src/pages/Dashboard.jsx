@@ -5,7 +5,11 @@ import { getShifts } from '../api/shifts'
 import { getReport } from '../api/reports'
 import { getAuditLogs } from '../api/audit'
 
-function today() { return new Date().toISOString().split('T')[0] }
+// Local calendar day — toISOString() is UTC, which is already tomorrow after 7pm Eastern.
+function today() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 function fmt(n) {
   if (n == null) return '—'
@@ -60,8 +64,8 @@ export default function Dashboard() {
   const t = today()
 
   const { data: shifts = [], isLoading: shiftsLoading } = useQuery({
-    queryKey: ['shifts'],
-    queryFn: getShifts,
+    queryKey: ['shifts', 'list', { from: t, to: t }],
+    queryFn: () => getShifts({ from: t, to: t }),
     enabled: can('shifts'),
   })
 

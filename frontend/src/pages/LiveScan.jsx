@@ -477,7 +477,8 @@ function CommitDialog({ shift, shiftId, packStates, instantSale, totalUnits, sca
   const qc = useQueryClient()
   const [error, setError] = useState('')
 
-  const { data: allShifts = [] } = useQuery({ queryKey: ['shifts'], queryFn: getShifts })
+  const day = { from: shift.date, to: shift.date }
+  const { data: allShifts = [] } = useQuery({ queryKey: ['shifts', 'list', day], queryFn: () => getShifts(day) })
   const openEarlier = allShifts.filter((s) => s.date === shift.date && s.status === 'OPEN' && s.id < shiftId)
 
   const flagged = packStates

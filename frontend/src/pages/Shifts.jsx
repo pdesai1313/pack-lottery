@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { format } from 'date-fns'
 import { ChevronDown, Trash2, ScanLine, ClipboardCheck, Eye, RotateCcw, Plus } from 'lucide-react'
-import { getShifts, createShift, deleteShift, reopenShift } from '../api/shifts'
+import { getShifts, getShiftIndex, createShift, deleteShift, reopenShift } from '../api/shifts'
 import { useAuth } from '../context/AuthContext'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -212,7 +212,46 @@ function CreateShiftModal({ onClose, closedShifts, openShifts = [] }) {
   )
 }
 
+// New Shift pre-selects the latest committed shift when it opens, so it waits
+// for history fetched after it opened (never a stale cache), and stays open
+// through later background refetches.
+function CreateShiftLoader({ onClose, openShifts }) {
+  const [openedAt] = useState(() => Date.now())
+  const { data = [], dataUpdatedAt, isError } = useQuery({
+    queryKey: ['shifts', 'index'], queryFn: getShiftIndex, refetchOnMount: 'always',
+  })
+  const closedShifts = useMemo(() => data.filter((s) => s.status === 'CLOSED'), [data])
+  if (dataUpdatedAt < openedAt) {
+    return (
+      <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={onClose}>
+        <div className="bg-white rounded-xl shadow-2xl px-6 py-4 text-sm font-semibold text-gray-600">
+          {isError ? 'Could not load shift history — click to close and try again.' : 'Loading…'}
+        </div>
+      </div>
+    )
+  }
+  return <CreateShiftModal onClose={onClose} closedShifts={closedShifts} openShifts={openShifts} />
+}
+
 // ─── Shift Card ───────────────────────────────────────────────────────────────
+
+// Actual COH vs expected, from the shift's reconciliation. Hidden until
+// Actual COH is entered; within a cent counts as balanced.
+function OverShortBadge({ value }) {
+  if (value == null) return <div className="w-[92px] flex-shrink-0 hidden sm:block" />
+  const balanced = Math.abs(value) < 0.01
+  const over = value > 0
+  const cls = balanced ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : over ? 'bg-amber-50 text-amber-800 border-amber-200'
+    : 'bg-rose-50 text-rose-700 border-rose-200'
+  return (
+    <div className={`w-[92px] flex-shrink-0 rounded-md border px-2 py-1 text-center ${cls}`}
+      title="Actual cash on hand minus expected (same as Overall Total on the shift page)">
+      <div className="text-[10px] font-bold uppercase tracking-wider leading-none">{balanced ? 'Balanced' : over ? 'Over' : 'Short'}</div>
+      {!balanced && <div className="text-xs font-extrabold tabular-nums mt-0.5">{fmt(Math.abs(value))}</div>}
+    </div>
+  )
+}
 
 function ShiftCard({ s, user, isAdmin, canCommit, onScan, onCommit, onView, onReopen, onDelete }) {
   const isOpen = s.status === 'OPEN'
@@ -260,6 +299,9 @@ function ShiftCard({ s, user, isAdmin, canCommit, onScan, onCommit, onView, onRe
             <div className="text-xs text-gray-400">{s.totalUnits} units</div>
           </div>
         )}
+
+        {/* Short / over — same figure as the scan page's Overall Total */}
+        <OverShortBadge value={s.overShort} />
 
         {/* Actions */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -324,11 +366,25 @@ export default function Shifts() {
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [confirmReopen, setConfirmReopen] = useState(null) // { id, originalDate, date }
 
-  const [period, setPeriod] = useState('month')
+  const [period, setPeriod] = useState('week')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
 
-  const { data: shifts = [], isLoading } = useQuery({ queryKey: ['shifts'], queryFn: getShifts })
+  // Only the selected period is fetched (plus open shifts). Custom waits for
+  // both dates; "All" fetches everything.
+  const range = getPeriodDates(period, customFrom, customTo)
+  const waitingForCustom = period === 'custom' && !range
+  const { data: shifts = [], isLoading } = useQuery({
+    queryKey: ['shifts', 'list', range || 'all'],
+    queryFn: () => getShifts(range || undefined),
+    enabled: !waitingForCustom,
+    placeholderData: (prev) => prev,
+  })
+  // Full history (no totals) for the New Shift picker and reopen warnings —
+  // fetched only when one of those dialogs is opened.
+  const { data: shiftIndex = [], isFetched: indexReady } = useQuery({
+    queryKey: ['shifts', 'index'], queryFn: getShiftIndex, enabled: !!confirmReopen,
+  })
 
   const isAdmin = user?.role === 'ADMIN'   // reopen and delete stay Admin-only
   const canCommit = can('shift.commit')
@@ -337,7 +393,6 @@ export default function Shifts() {
   const openShifts = shifts.filter((s) => s.status === 'OPEN')
 
   // All closed shifts — used in Create Shift modal so all history is available
-  const allClosedShifts = useMemo(() => shifts.filter((s) => s.status === 'CLOSED'), [shifts])
 
   // Closed shifts filtered by selected period
   const dateRange = getPeriodDates(period, customFrom, customTo)
@@ -348,7 +403,9 @@ export default function Shifts() {
   }, [shifts, dateRange?.from, dateRange?.to])
 
   const currentMonthKey = format(new Date(), 'yyyy-MM')
-  const [expandedMonths, setExpandedMonths] = useState(() => ({ [currentMonthKey]: true }))
+  // Months the user has opened/closed. Otherwise: everything open for a date
+  // filter, only the current month for "All".
+  const [expandedMonths, setExpandedMonths] = useState({})
   const [page, setPage] = useState(1)
   useEffect(() => { setPage(1) }, [period, customFrom, customTo])
 
@@ -436,20 +493,20 @@ export default function Shifts() {
 
       {/* Create modal */}
       {showCreate && (
-        <CreateShiftModal onClose={() => setShowCreate(false)} closedShifts={allClosedShifts} openShifts={openShifts} />
+        <CreateShiftLoader onClose={() => setShowCreate(false)} openShifts={openShifts} />
       )}
 
       {/* Reopen confirmation */}
-      {confirmReopen && (() => {
+      {confirmReopen && indexReady && (() => {
         const shift = shifts.find((s) => s.id === confirmReopen.id)
         const dateChanged = confirmReopen.date !== confirmReopen.originalDate
         // Closed shifts on the original date (other than this one)
-        const oldDateOthers = shifts.filter(
+        const oldDateOthers = shiftIndex.filter(
           (s) => s.status === 'CLOSED' && s.date === confirmReopen.originalDate && s.id !== confirmReopen.id
         )
         // Closed shifts already on the new date (if date changed)
         const newDateOthers = dateChanged
-          ? shifts.filter((s) => s.status === 'CLOSED' && s.date === confirmReopen.date)
+          ? shiftIndex.filter((s) => s.status === 'CLOSED' && s.date === confirmReopen.date)
           : []
         return (
           <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
@@ -528,7 +585,7 @@ export default function Shifts() {
       ) : openShifts.length === 0 && closedShifts.length === 0 ? (
         <div className="text-center py-16 text-gray-400">
           <ScanLine size={32} className="mx-auto mb-3 opacity-30" />
-          {shifts.length === 0 ? (
+          {period === 'all' ? (
             <>
               <p className="font-medium">No shifts yet</p>
               <p className="text-xs mt-1">Create a shift to start scanning packs</p>
@@ -565,14 +622,14 @@ export default function Shifts() {
 
           {/* Closed shifts grouped by month */}
           {paginatedMonthGroups.map(([monthKey, monthShifts]) => {
-            const isExpanded = !!expandedMonths[monthKey]
+            const isExpanded = expandedMonths[monthKey] ?? (period !== 'all' || monthKey === currentMonthKey)
             const monthTotal = monthShifts.reduce((sum, s) => sum + (s.totalAmount || 0), 0)
             return (
               <div key={monthKey}>
                 {/* Month divider header */}
                 <button
                   className="w-full flex items-center gap-3 mb-2.5 group"
-                  onClick={() => setExpandedMonths((p) => ({ ...p, [monthKey]: !p[monthKey] }))}
+                  onClick={() => setExpandedMonths((p) => ({ ...p, [monthKey]: !isExpanded }))}
                 >
                   <span className="text-[11px] font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap flex-shrink-0 group-hover:text-gray-600 transition-colors">
                     {monthLabel(monthKey)}

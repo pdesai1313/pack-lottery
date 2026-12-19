@@ -38,8 +38,17 @@ async function getSettings() {
 
 // ── List shifts ───────────────────────────────────────────────────────────────
 
+// Optional ?from=YYYY-MM-DD&to=YYYY-MM-DD limits the list to that date range;
+// open shifts are always included so in-progress work never drops off.
+const isoDay = /^\d{4}-\d{2}-\d{2}$/
 router.get('/', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
+  const { from, to } = req.query
+  if ((from && !isoDay.test(from)) || (to && !isoDay.test(to))) return res.status(400).json({ error: 'from/to must be YYYY-MM-DD' })
+  const where = from || to
+    ? { OR: [{ date: { ...(from && { gte: from }), ...(to && { lte: to }) } }, { status: 'OPEN' }] }
+    : {}
   const shifts = await prisma.shift.findMany({
+    where,
     orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     include: {
       createdBy: { select: { name: true } },
@@ -58,7 +67,23 @@ router.get('/', verifyAccessToken, requirePermission('shifts'), async (req, res)
     const totalUnits = s.status === 'CLOSED'
       ? packSales.reduce((sum, ps) => sum + (ps.unitsSold || 0), 0)
       : packStates.reduce((sum, ps) => sum + (ps.computedUnits || 0), 0)
-    return { ...rest, totalAmount, totalUnits }
+    // Short/over exactly as the scan page's Reconciliation panel shows it
+    // ("Overall Total"): Actual COH − (Online Sale + Instant Sale − Online
+    // Cash − Instant Cash), using the values as entered and the scanned pack
+    // amounts. Null until Actual COH is entered.
+    const scanned = packStates.reduce((sum, ps) => sum + (ps.computedAmount || 0), 0)
+    const overShort = s.actualCashOnHand == null ? null
+      : Math.round((s.actualCashOnHand - ((s.onlineSale || 0) + scanned + bookAmount - (s.onlineCash || 0) - (s.instantCash || 0))) * 100) / 100
+    return { ...rest, totalAmount, totalUnits, overShort }
+  }))
+})
+
+// Every shift, without totals — for pickers and checks that need full history
+// (start-ticket source, reopen warnings). Cheap: no pack rows are read.
+router.get('/index', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
+  res.json(await prisma.shift.findMany({
+    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+    select: { id: true, date: true, shiftTag: true, status: true, createdAt: true },
   }))
 })
 

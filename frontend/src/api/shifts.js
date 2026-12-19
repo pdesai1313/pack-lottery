@@ -1,6 +1,9 @@
 import api from './axios'
 
-export const getShifts = () => api.get('/shifts').then((r) => r.data)
+// range: { from, to } (YYYY-MM-DD) — shifts in that range plus all open ones.
+export const getShifts = (range) => api.get('/shifts', { params: range || {} }).then((r) => r.data)
+// Every shift's id/date/name/status, no totals — for history pickers.
+export const getShiftIndex = () => api.get('/shifts/index').then((r) => r.data)
 export const createShift = (data) => api.post('/shifts', data).then((r) => r.data)
 export const getShiftPackStates = (id) => api.get(`/shifts/${id}/packstates`).then((r) => r.data)
 export const scanTicket = (shiftId, packId, scannedTicket) =>
