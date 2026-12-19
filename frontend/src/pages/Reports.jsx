@@ -954,7 +954,7 @@ export default function Reports() {
                 <p className="text-sm font-extrabold text-slate-900">Instant Sales Analytics</p>
                 <div className="flex items-center gap-2">
                   <div className="flex gap-0.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90 text-xs">
-                    {[{ k: 'price', l: 'By ticket price' }, { k: 'game', l: 'By game' }, { k: 'top', l: 'Top 10' }].map((v) => (
+                    {[{ k: 'price', l: 'By ticket price' }, { k: 'game', l: 'By game name' }, { k: 'top', l: 'Top 10 games sold' }].map((v) => (
                       <button key={v.k} onClick={() => setMixView(v.k)}
                         className={`px-3 py-1 rounded-lg transition-colors ${mixView === v.k ? 'bg-blue-600 text-white font-extrabold shadow-sm' : 'text-slate-700 font-bold hover:bg-white'}`}>
                         {v.l}
