@@ -8,6 +8,8 @@ import useSettlementSync from '../hooks/useSettlementSync'
 import { isError } from '../components/FlagBadge'
 import StatusPill, { Tooltip, statusMeta } from '../components/StatusPill'
 import { useAuth } from '../context/AuthContext'
+import ShiftNameBadge from '../components/ShiftNameBadge'
+import { shiftName } from '../lib/shiftName'
 
 function extractFromBarcode(raw) {
   const trimmed = raw.trim()
@@ -516,7 +518,7 @@ function CommitDialog({ shift, shiftId, packStates, instantSale, totalUnits, sca
             <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">Commit shift</h3>
             <div className="flex items-center gap-2 text-xs text-slate-500 font-semibold mt-0.5">
               <span className="tabular-nums">{shift.date}</span>
-              <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/80 font-bold px-2 py-0.5 rounded-md">{shift.shiftTag}</span>
+              <ShiftNameBadge tag={shift.shiftTag} />
             </div>
           </div>
           <button className="text-slate-400 hover:text-slate-700 text-lg leading-none px-1" onClick={onClose} disabled={pending} title="Close">✕</button>
@@ -533,7 +535,7 @@ function CommitDialog({ shift, shiftId, packStates, instantSale, totalUnits, sca
           {/* Blockers & notices */}
           {openEarlier.length > 0 && (
             <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold px-3 py-2.5">
-              {openEarlier.map((s) => s.shiftTag).join(', ')} on {shift.date} {openEarlier.length === 1 ? 'is' : 'are'} still open. Commit {openEarlier.length === 1 ? 'it' : 'them'} first, so start tickets carry over in order.
+              {openEarlier.map((s) => shiftName(s.shiftTag).label).join(', ')} on {shift.date} {openEarlier.length === 1 ? 'is' : 'are'} still open. Commit {openEarlier.length === 1 ? 'it' : 'them'} first, so start tickets carry over in order.
             </div>
           )}
           {unscanned > 0 && (
@@ -799,7 +801,7 @@ export default function LiveScan() {
           </div>
           <div className="flex items-center gap-2 text-sm text-slate-500 font-semibold">
             <span className="tabular-nums">{shift.date}</span>
-            <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-xs font-bold px-2.5 py-0.5 rounded-md">{shift.shiftTag}</span>
+            <ShiftNameBadge tag={shift.shiftTag} className="px-2.5 py-0.5 text-xs" />
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">

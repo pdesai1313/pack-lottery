@@ -5,6 +5,8 @@ import { format } from 'date-fns'
 import { ChevronDown, Trash2, ScanLine, ClipboardCheck, Eye, RotateCcw, Plus, Search, X, CalendarDays, TrendingDown, TrendingUp, CheckCircle2, DollarSign } from 'lucide-react'
 import { getShifts, getShiftIndex, createShift, deleteShift, reopenShift } from '../api/shifts'
 import { useAuth } from '../context/AuthContext'
+import ShiftNameBadge from '../components/ShiftNameBadge'
+import { shiftName } from '../lib/shiftName'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -231,37 +233,6 @@ function CreateShiftLoader({ onClose, openShifts }) {
     )
   }
   return <CreateShiftModal onClose={onClose} closedShifts={closedShifts} openShifts={openShifts} />
-}
-
-// ─── Shift names ──────────────────────────────────────────────────────────────
-// Names are typed freely ("MORNING sHIFT", "morning", "fullday", "Full Day
-// report"). Display a clean, colour-coded name; the stored name is untouched
-// and shown on hover.
-
-const KIND_STYLES = {
-  morning: 'bg-amber-50 text-amber-800 border-amber-200',
-  mid:     'bg-sky-50 text-sky-800 border-sky-200',
-  fullday: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-  other:   'bg-slate-50 text-slate-700 border-slate-200',
-}
-
-function shiftName(tag = '') {
-  const t = tag.toLowerCase().replace(/\s+/g, ' ').trim()
-  if (/full ?day/.test(t)) return { kind: 'fullday', label: 'Full Day Shift' }
-  if (/\bmid\b|midday/.test(t)) return { kind: 'mid', label: 'Mid Shift' }
-  if (/morning/.test(t)) return { kind: 'morning', label: 'Morning Shift' }
-  const label = t.replace(/\b\w/g, (c) => c.toUpperCase()) || 'Shift'
-  return { kind: 'other', label }
-}
-
-function ShiftNameBadge({ tag }) {
-  const { kind, label } = shiftName(tag)
-  return (
-    <span title={label !== tag ? `Saved as “${tag}”` : undefined}
-      className={`inline-flex items-center px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap ${KIND_STYLES[kind]}`}>
-      {label}
-    </span>
-  )
 }
 
 const prettyDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
