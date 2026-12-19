@@ -1,7 +1,7 @@
 const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
-const { verifyAccessToken } = require('../middleware/auth')
+const { verifyAccessToken, requirePermission } = require('../middleware/auth')
 const { parseTicketBarcode, isDummy, bookKey } = require('../lib/barcode')
 const { lookupGame } = require('../lib/games')
 const { settlementsFor, keyOf } = require('../lib/settlements')
@@ -59,7 +59,7 @@ function applyDayDeltas(shifts) {
   })
 }
 
-router.get('/', verifyAccessToken, async (req, res) => {
+router.get('/', verifyAccessToken, requirePermission('reports.sales', 'reports.activated'), async (req, res) => {
   const schema = z.object({
     from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     to:   z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

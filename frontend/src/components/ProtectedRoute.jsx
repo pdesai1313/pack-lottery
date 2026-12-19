@@ -1,8 +1,9 @@
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 
-export default function ProtectedRoute({ children, roles }) {
-  const { user, isLoading } = useAuth()
+// perm: a permission key or list (any of them grants access); admin: Admin only.
+export default function ProtectedRoute({ children, perm, admin = false }) {
+  const { user, isLoading, can } = useAuth()
 
   if (isLoading) {
     return <div className="flex h-screen items-center justify-center text-gray-400">Loading…</div>
@@ -10,12 +11,13 @@ export default function ProtectedRoute({ children, roles }) {
 
   if (!user) return <Navigate to="/login" replace />
 
-  if (roles && !roles.includes(user.role)) {
+  const allowed = admin ? user.role === 'ADMIN' : perm ? can(perm) : true
+  if (!allowed) {
     return (
-      <div className="flex h-screen items-center justify-center">
+      <div className="flex h-[60vh] items-center justify-center">
         <div className="text-center">
-          <p className="text-red-600 font-medium">Access denied</p>
-          <p className="text-gray-500 text-xs mt-1">Required role: {roles.join(' or ')}</p>
+          <p className="text-slate-900 font-extrabold">You don’t have access to this page</p>
+          <p className="text-slate-500 text-xs font-semibold mt-1">Ask an admin to turn it on for you in Settings → Users & Access.</p>
         </div>
       </div>
     )

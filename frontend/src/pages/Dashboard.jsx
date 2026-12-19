@@ -55,24 +55,26 @@ function KPICard({ label, value, sub, accent, onClick }) {
 }
 
 export default function Dashboard() {
-  const { user } = useAuth()
+  const { user, can } = useAuth()
   const navigate = useNavigate()
   const t = today()
 
   const { data: shifts = [], isLoading: shiftsLoading } = useQuery({
     queryKey: ['shifts'],
     queryFn: getShifts,
+    enabled: can('shifts'),
   })
 
   const { data: report } = useQuery({
     queryKey: ['reports', t, t],
     queryFn: () => getReport(t, t),
+    enabled: can('reports.sales'),
   })
 
   const { data: auditLogs = [] } = useQuery({
     queryKey: ['audit', { limit: 10 }],
     queryFn: () => getAuditLogs({ limit: 10 }),
-    enabled: user?.role === 'ADMIN',
+    enabled: can('audit'),
   })
 
   const openShifts  = shifts.filter((s) => s.status === 'OPEN')
@@ -86,7 +88,7 @@ export default function Dashboard() {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
   })
 
-  const canViewReports = ['ADMIN', 'REVIEWER'].includes(user?.role)
+  const canViewReports = can('reports.sales')
 
   return (
     <div className="max-w-6xl">
@@ -121,7 +123,7 @@ export default function Dashboard() {
       </div>
 
       {/* ── Quick actions ─────────────────────────────────────────────────── */}
-      {!['OPERATOR'].includes(user?.role) && (
+      {(can('shift.create') || can('reports.sales')) && (
         <div className="mb-8">
           <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Quick Actions</p>
           <div className="flex flex-wrap gap-2">
@@ -144,7 +146,7 @@ export default function Dashboard() {
       )}
 
       {/* ── Two-column bottom ─────────────────────────────────────────────── */}
-      <div className={`grid grid-cols-1 gap-5 ${user?.role === 'ADMIN' ? 'lg:grid-cols-2' : ''}`}>
+      <div className={`grid grid-cols-1 gap-5 ${can('audit') ? 'lg:grid-cols-2' : ''}`}>
 
         {/* Open shifts */}
         <div className="card p-0">
@@ -181,7 +183,7 @@ export default function Dashboard() {
         </div>
 
         {/* Recent activity — admins only; everyone else gets Open Shifts full width. */}
-        {user?.role === 'ADMIN' && (
+        {can('audit') && (
           <div className="card p-0">
             <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
               <p className="text-sm font-semibold">Recent Activity</p>

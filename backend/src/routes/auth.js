@@ -6,6 +6,8 @@ const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken } = require('../middleware/auth')
 const { sendEmail } = require('../lib/email')
 
+const { effectivePermissions } = require('../lib/permissions')
+
 const router = express.Router()
 const prisma = new PrismaClient()
 
@@ -35,7 +37,7 @@ router.post('/login', async (req, res) => {
   if (!valid) return res.status(401).json({ error: 'Invalid credentials' })
 
   const { accessToken, refreshToken } = issueTokens(user)
-  res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role }, accessToken, refreshToken })
+  res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role, permissions: effectivePermissions(user) }, accessToken, refreshToken })
 })
 
 router.post('/refresh', async (req, res) => {
@@ -61,7 +63,7 @@ router.post('/logout', (req, res) => {
 router.get('/me', verifyAccessToken, async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: req.user.id } })
   if (!user || !user.active) return res.status(401).json({ error: 'User not found' })
-  res.json({ id: user.id, name: user.name, email: user.email, role: user.role })
+  res.json({ id: user.id, name: user.name, email: user.email, role: user.role, permissions: effectivePermissions(user) })
 })
 
 // ── POST /api/auth/forgot-password ────────────────────────────────────────────

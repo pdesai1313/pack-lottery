@@ -201,7 +201,7 @@ function CreateShiftModal({ onClose, closedShifts }) {
 
 // ─── Shift Card ───────────────────────────────────────────────────────────────
 
-function ShiftCard({ s, user, isAdmin, onScan, onCommit, onView, onReopen, onDelete }) {
+function ShiftCard({ s, user, isAdmin, canCommit, onScan, onCommit, onView, onReopen, onDelete }) {
   const isOpen = s.status === 'OPEN'
 
   return (
@@ -259,7 +259,7 @@ function ShiftCard({ s, user, isAdmin, onScan, onCommit, onView, onReopen, onDel
               Scan
             </button>
           )}
-          {isOpen && ['ADMIN', 'REVIEWER'].includes(user?.role) && (
+          {isOpen && canCommit && (
             <button
               className="btn-secondary btn-sm flex items-center gap-1.5"
               onClick={onCommit}
@@ -304,7 +304,7 @@ function ShiftCard({ s, user, isAdmin, onScan, onCommit, onView, onReopen, onDel
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function Shifts() {
-  const { user } = useAuth()
+  const { user, can } = useAuth()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
@@ -317,7 +317,8 @@ export default function Shifts() {
 
   const { data: shifts = [], isLoading } = useQuery({ queryKey: ['shifts'], queryFn: getShifts })
 
-  const isAdmin = user?.role === 'ADMIN'
+  const isAdmin = user?.role === 'ADMIN'   // reopen and delete stay Admin-only
+  const canCommit = can('shift.commit')
 
   // Open shifts always shown — never filtered out
   const openShifts = shifts.filter((s) => s.status === 'OPEN')
@@ -385,7 +386,7 @@ export default function Shifts() {
             {closedShifts.length} closed{period !== 'all' ? ' in period' : ''}
           </p>
         </div>
-        {['ADMIN', 'REVIEWER'].includes(user?.role) && (
+        {can('shift.create') && (
           <button className="btn-primary btn-sm flex items-center gap-1.5" onClick={() => setShowCreate(true)}>
             <Plus size={14} />
             New Shift
@@ -543,7 +544,7 @@ export default function Shifts() {
               </div>
               <div className="space-y-2">
                 {openShifts.map((s) => (
-                  <ShiftCard key={s.id} s={s} user={user} isAdmin={isAdmin} {...shiftActions(s)} />
+                  <ShiftCard key={s.id} s={s} user={user} isAdmin={isAdmin} canCommit={canCommit} {...shiftActions(s)} />
                 ))}
               </div>
             </div>
@@ -576,7 +577,7 @@ export default function Shifts() {
                 {isExpanded && (
                   <div className="space-y-2">
                     {monthShifts.map((s) => (
-                      <ShiftCard key={s.id} s={s} user={user} isAdmin={isAdmin} {...shiftActions(s)} />
+                      <ShiftCard key={s.id} s={s} user={user} isAdmin={isAdmin} canCommit={canCommit} {...shiftActions(s)} />
                     ))}
                   </div>
                 )}

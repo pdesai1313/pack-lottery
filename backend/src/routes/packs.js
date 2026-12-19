@@ -1,7 +1,7 @@
 const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
-const { verifyAccessToken, requireRole } = require('../middleware/auth')
+const { verifyAccessToken, requirePermission } = require('../middleware/auth')
 const { audit } = require('../lib/audit')
 const { freezePackSales } = require('../lib/bookAware')
 
@@ -24,7 +24,7 @@ router.get('/', verifyAccessToken, async (req, res) => {
   res.json(packs)
 })
 
-router.post('/', verifyAccessToken, requireRole('ADMIN'), async (req, res) => {
+router.post('/', verifyAccessToken, requirePermission('packs'), async (req, res) => {
   const result = packSchema.safeParse(req.body)
   if (!result.success) return res.status(400).json({ error: result.error.flatten() })
 
@@ -41,7 +41,7 @@ router.post('/', verifyAccessToken, requireRole('ADMIN'), async (req, res) => {
   res.status(201).json(pack)
 })
 
-router.put('/:id', verifyAccessToken, requireRole('ADMIN'), async (req, res) => {
+router.put('/:id', verifyAccessToken, requirePermission('packs'), async (req, res) => {
   const id = parseInt(req.params.id, 10)
   if (isNaN(id)) return res.status(400).json({ error: 'Invalid pack ID' })
 
@@ -80,7 +80,7 @@ router.put('/:id', verifyAccessToken, requireRole('ADMIN'), async (req, res) => 
   res.json(pack)
 })
 
-router.delete('/:id', verifyAccessToken, requireRole('ADMIN'), async (req, res) => {
+router.delete('/:id', verifyAccessToken, requirePermission('packs'), async (req, res) => {
   const id = parseInt(req.params.id, 10)
   if (isNaN(id)) return res.status(400).json({ error: 'Invalid pack ID' })
 

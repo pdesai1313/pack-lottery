@@ -1,7 +1,7 @@
 const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
-const { verifyAccessToken, requireRole } = require('../middleware/auth')
+const { verifyAccessToken, requirePermission } = require('../middleware/auth')
 const { applyDayDeltas } = require('./reports')
 const { audit } = require('../lib/audit')
 
@@ -16,7 +16,7 @@ const { audit } = require('../lib/audit')
 
 const router = express.Router()
 const prisma = new PrismaClient()
-const admin = [verifyAccessToken, requireRole('ADMIN')]
+const admin = [verifyAccessToken, requirePermission('reports.deposits')]
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const FIRST_WEEK = '2026-11-08' // first Sunday shown (week Nov 8–14)

@@ -359,10 +359,11 @@ export default function Reports() {
   const [period, setPeriod] = useState('month')
   // Tab lives in the URL (/reports?tab=activated) so it survives reloads and links.
   const [params, setParams] = useSearchParams()
-  const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
+  const { can } = useAuth()
+  // Tabs the user may open, in display order; the first one is the default.
+  const allowedTabs = ['sales', 'activated', 'settlement', 'deposits'].filter((t) => can(`reports.${t}`))
   const requested = params.get('tab')
-  const tab = requested === 'activated' ? 'activated' : requested === 'settlement' ? 'settlement' : requested === 'deposits' && isAdmin ? 'deposits' : 'sales'
+  const tab = allowedTabs.includes(requested) ? requested : (allowedTabs[0] || 'sales')
   useSettlementSync([['reports'], ['settlements']])
   const standalone = tab === 'deposits' || tab === 'settlement' // tabs with their own period controls
   const setTab = (t) => setParams(t === 'sales' ? {} : { tab: t }, { replace: true })
@@ -386,7 +387,7 @@ export default function Reports() {
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ['reports', dates?.from, dates?.to],
     queryFn: () => getReport(dates.from, dates.to),
-    enabled: !!dates,
+    enabled: !!dates && (can('reports.sales') || can('reports.activated')),
   })
 
   const s = data?.summary
@@ -532,8 +533,8 @@ export default function Reports() {
           { key: 'sales', label: 'Sales & Reconciliation' },
           { key: 'activated', label: 'Activated Books', count: data?.activations?.length },
           { key: 'settlement', label: 'Instant Settlement' },
-          ...(isAdmin ? [{ key: 'deposits', label: 'Bank Deposits' }] : []),
-        ].map((t) => (
+          { key: 'deposits', label: 'Bank Deposits' },
+        ].filter((t) => allowedTabs.includes(t.key)).map((t) => (
           <button
             key={t.key}
             role="tab"

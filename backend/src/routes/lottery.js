@@ -1,7 +1,7 @@
 const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
-const { verifyAccessToken, requireRole } = require('../middleware/auth')
+const { verifyAccessToken, requireRole, requirePermission } = require('../middleware/auth')
 const { encrypt } = require('../lib/crypto')
 const { diagnose, latestWeekEnding, weekEndingOnOrBefore, addDays, LotteryError } = require('../lib/lottery')
 const { getWeeks } = require('../lib/lotteryCache')
@@ -87,7 +87,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 //                                               which is how month and
 //                                               single-week picks arrive.
 // A range wins if both are supplied.
-router.get('/commissions', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER']), async (req, res) => {
+router.get('/commissions', verifyAccessToken, requirePermission('commission'), async (req, res) => {
   const schema = z.object({
     weeks: z.coerce.number().int().min(1).max(208).default(12),
     startDate: z.string().regex(ISO_DATE).optional(),

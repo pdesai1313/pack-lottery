@@ -1,16 +1,17 @@
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 
+// show: undefined = everyone; 'admin' = Admin only; otherwise permission key(s).
 const NAV = [
-  { label: 'Dashboard', to: '/dashboard', roles: ['ADMIN', 'REVIEWER', 'OPERATOR'] },
-  { label: 'Shifts', to: '/shifts', roles: ['ADMIN', 'REVIEWER', 'OPERATOR'] },
-  { label: 'Newspapers', to: '/newspapers', roles: ['ADMIN', 'REVIEWER', 'OPERATOR'] },
-  { label: 'Packs', to: '/packs', roles: ['ADMIN'] },
-  { label: 'Reports', to: '/reports', roles: ['ADMIN', 'REVIEWER'] },
-  { label: 'POS',      to: '/pos',      roles: ['ADMIN'] },
-  { label: 'Commission', to: '/lottery', roles: ['ADMIN', 'REVIEWER'] },
-  { label: 'Audit',    to: '/audit',    roles: ['ADMIN'] },
-  { label: 'Settings', to: '/settings', roles: ['ADMIN'] },
+  { label: 'Dashboard',  to: '/dashboard' },
+  { label: 'Shifts',     to: '/shifts',     show: 'shifts' },
+  { label: 'Newspapers', to: '/newspapers' },
+  { label: 'Packs',      to: '/packs',      show: 'packs' },
+  { label: 'Reports',    to: '/reports',    show: ['reports.sales', 'reports.activated', 'reports.settlement', 'reports.deposits'] },
+  { label: 'POS',        to: '/pos',        show: 'admin' },
+  { label: 'Commission', to: '/lottery',    show: 'commission' },
+  { label: 'Audit',      to: '/audit',      show: 'audit' },
+  { label: 'Settings',   to: '/settings',   show: 'admin' },
 ]
 
 const ROLE_COLORS = {
@@ -20,7 +21,8 @@ const ROLE_COLORS = {
 }
 
 export default function Layout({ children }) {
-  const { user, logout } = useAuth()
+  const { user, logout, can } = useAuth()
+  const visible = (n) => !n.show || (n.show === 'admin' ? user?.role === 'ADMIN' : can(n.show))
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -37,7 +39,7 @@ export default function Layout({ children }) {
             Pack Lottery
           </Link>
           <nav className="hidden sm:flex items-center gap-1">
-            {NAV.filter((n) => n.roles.includes(user?.role)).map((n) => (
+            {NAV.filter(visible).map((n) => (
               <Link
                 key={n.to}
                 to={n.to}
@@ -61,7 +63,7 @@ export default function Layout({ children }) {
         </div>
         {/* Mobile nav */}
         <div className="sm:hidden flex overflow-x-auto gap-1 px-4 pb-2">
-          {NAV.filter((n) => n.roles.includes(user?.role)).map((n) => (
+          {NAV.filter(visible).map((n) => (
             <Link
               key={n.to}
               to={n.to}

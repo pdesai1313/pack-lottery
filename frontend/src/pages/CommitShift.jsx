@@ -39,7 +39,7 @@ export default function CommitShift() {
   const shiftId = parseInt(id, 10)
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const { user } = useAuth()
+  const { user, can } = useAuth()
 
   const [overrides, setOverrides] = useState({})
   const [commitError, setCommitError] = useState('')
@@ -81,7 +81,7 @@ export default function CommitShift() {
   if (!shift) return <p className="text-red-500">Shift not found</p>
 
   const isClosed = shift.status === 'CLOSED'
-  const canCommit = ['ADMIN', 'REVIEWER'].includes(user?.role)
+  const canCommit = can('shift.commit')
   const isAdmin = user?.role === 'ADMIN'
 
   const reconFields = [

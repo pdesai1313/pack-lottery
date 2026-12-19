@@ -53,8 +53,8 @@ function Kpi({ icon, accent, label, value, sub, children }) {
 
 export default function InstantSettlement() {
   const qc = useQueryClient()
-  const { user } = useAuth()
-  const canRefresh = ['ADMIN', 'REVIEWER'].includes(user?.role)
+  const { can } = useAuth()
+  const canRefresh = can('reports.settlement')
   const [weekEnd, setWeekEnd] = useState(undefined) // undefined = latest week with settlements
   const [where, setWhere] = useState('all')
   const { data, isLoading, isError } = useQuery({ queryKey: ['settlements', weekEnd ?? 'latest'], queryFn: () => getSettlements(weekEnd) })

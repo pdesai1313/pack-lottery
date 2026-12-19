@@ -2,7 +2,7 @@ const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
 const { stringify } = require('csv-stringify/sync')
-const { verifyAccessToken, requireRole } = require('../middleware/auth')
+const { verifyAccessToken, requireRole, requirePermission } = require('../middleware/auth')
 const { computeDelta, resolveStartTicket, getEffectiveStartTicket, parseFlags, serializeFlags, isErrorFlag, FLAGS } = require('../lib/delta')
 const { audit } = require('../lib/audit')
 const { lookupGame, rememberManual, normaliseGameNumber, isDummy, parseTicketBarcode } = require('../lib/games')
@@ -38,7 +38,7 @@ async function getSettings() {
 
 // ── List shifts ───────────────────────────────────────────────────────────────
 
-router.get('/', verifyAccessToken, async (req, res) => {
+router.get('/', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
   const shifts = await prisma.shift.findMany({
     orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     include: {
@@ -64,7 +64,7 @@ router.get('/', verifyAccessToken, async (req, res) => {
 
 // ── Create shift ──────────────────────────────────────────────────────────────
 
-router.post('/', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER']), async (req, res) => {
+router.post('/', verifyAccessToken, requirePermission('shift.create'), async (req, res) => {
   const schema = z.object({
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     shiftName: z.string().min(1).max(100),
@@ -109,7 +109,7 @@ router.post('/', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER']), async (r
 
 // ── Get shift packstates (auto-syncs new active packs for OPEN shifts) ────────
 
-router.get('/:id/packstates', verifyAccessToken, async (req, res) => {
+router.get('/:id/packstates', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
   const id = parseInt(req.params.id, 10)
 
   const fetchShift = () => prisma.shift.findUnique({
@@ -160,7 +160,7 @@ router.get('/:id/packstates', verifyAccessToken, async (req, res) => {
 
 // ── Scan endpoint ─────────────────────────────────────────────────────────────
 
-router.post('/:id/packs/:packId/scan', verifyAccessToken, async (req, res) => {
+router.post('/:id/packs/:packId/scan', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
   const packId = parseInt(req.params.packId, 10)
 
@@ -218,7 +218,7 @@ router.post('/:id/packs/:packId/scan', verifyAccessToken, async (req, res) => {
 
 // ── Set start ticket manually ─────────────────────────────────────────────────
 
-router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER']), async (req, res) => {
+router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole('ADMIN'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
   const packId = parseInt(req.params.packId, 10)
 
@@ -233,6 +233,9 @@ router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole(['ADMIN', 
     prisma.shift.findUnique({ where: { id: shiftId } }),
   ])
   if (!packState) return res.status(404).json({ error: 'PackState not found' })
+  // Start tickets can only change while a shift is open — a committed shift
+  // must be reopened first, so Reports only change through a recommit.
+  if (shift?.status === 'CLOSED') return res.status(409).json({ error: 'This shift is committed — reopen it before changing a start ticket' })
 
   let updateData = { startTicket: result.data.startTicket }
 
@@ -259,12 +262,16 @@ router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole(['ADMIN', 
   }
 
   const updated = await prisma.packState.update({ where: { id: packState.id }, data: updateData })
+  if (packState.startTicket !== updated.startTicket) {
+    await audit(prisma, req.user.id, 'UPDATE', 'SHIFT', shiftId,
+      `Start ticket ${pack.packId}: ${packState.startTicket ?? '—'} → ${updated.startTicket} on shift ${shift.date} — ${shift.shiftTag}`)
+  }
   res.json({ ...updated, flags: parseFlags(updated.flags) })
 })
 
 // ── Reconciliation (draft save) ───────────────────────────────────────────────
 
-router.put('/:id/reconciliation', verifyAccessToken, async (req, res) => {
+router.put('/:id/reconciliation', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
 
   const schema = z.object({
@@ -294,7 +301,7 @@ router.put('/:id/reconciliation', verifyAccessToken, async (req, res) => {
 // Recorded by game number — typed, or read from a scanned ticket of the book
 // (which also gives the book number). Price and book size come from the
 // barcode, the game catalog, or — for a never-seen game — the clerk, once.
-router.post('/:id/book-sales', verifyAccessToken, async (req, res) => {
+router.post('/:id/book-sales', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
   const result = z.object({
     barcode: z.string().trim().regex(/^\d{13,}$/).optional(),
@@ -332,7 +339,7 @@ router.post('/:id/book-sales', verifyAccessToken, async (req, res) => {
   res.status(201).json(sale)
 })
 
-router.delete('/:id/book-sales/:saleId', verifyAccessToken, async (req, res) => {
+router.delete('/:id/book-sales/:saleId', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
   const saleId = parseInt(req.params.saleId, 10)
 
@@ -348,7 +355,7 @@ router.delete('/:id/book-sales/:saleId', verifyAccessToken, async (req, res) => 
 
 // ── Exceptions list ───────────────────────────────────────────────────────────
 
-router.get('/:id/exceptions', verifyAccessToken, async (req, res) => {
+router.get('/:id/exceptions', verifyAccessToken, requirePermission('shift.commit'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
   const packStates = await prisma.packState.findMany({
     where: { shiftId },
@@ -362,7 +369,7 @@ router.get('/:id/exceptions', verifyAccessToken, async (req, res) => {
 
 // ── Commit shift ──────────────────────────────────────────────────────────────
 
-router.post('/:id/commit', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER']), async (req, res) => {
+router.post('/:id/commit', verifyAccessToken, requirePermission('shift.commit'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
 
   const commitSchema = z.object({
@@ -481,7 +488,7 @@ router.post('/:id/commit', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER'])
 
 // ── CSV export ────────────────────────────────────────────────────────────────
 
-router.get('/:id/export', verifyAccessToken, async (req, res) => {
+router.get('/:id/export', verifyAccessToken, requirePermission('shifts'), async (req, res) => {
   const shiftId = parseInt(req.params.id, 10)
   const shift = await prisma.shift.findUnique({ where: { id: shiftId } })
   if (!shift) return res.status(404).json({ error: 'Shift not found' })

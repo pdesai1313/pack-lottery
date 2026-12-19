@@ -19,6 +19,9 @@ model User {
   passwordHash String   @map("password_hash")
   role         String   @default("OPERATOR")
   active       Boolean  @default(true)
+  // Per-user access: JSON array of permission keys (lib/permissions.js).
+  // Null = the role's defaults. Admins always have everything.
+  permissions  String?  @map("permissions")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 

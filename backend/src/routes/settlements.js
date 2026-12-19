@@ -1,6 +1,7 @@
 const express = require('express')
 const { PrismaClient } = require('@prisma/client')
-const { verifyAccessToken, requireRole } = require('../middleware/auth')
+const { verifyAccessToken, requirePermission } = require('../middleware/auth')
+const { effectivePermissions } = require('../lib/permissions')
 const { syncSettlements, locateBooks } = require('../lib/settlements')
 const { LotteryError } = require('../lib/lottery')
 
@@ -11,7 +12,10 @@ const prisma = new PrismaClient()
 // { force: true } is the Fetch latest button (Admin/Reviewer).
 router.post('/sync', verifyAccessToken, async (req, res) => {
   const force = req.body?.force === true
-  if (force && !['ADMIN', 'REVIEWER'].includes(req.user.role)) return res.status(403).json({ error: 'Only admins and reviewers can force a refresh' })
+  if (force) {
+    const me = await prisma.user.findUnique({ where: { id: req.user.id } })
+    if (!effectivePermissions(me).includes('reports.settlement')) return res.status(403).json({ error: 'You don’t have access to fetch settlements' })
+  }
   try {
     res.json(await syncSettlements(prisma, { force }))
   } catch (e) {
@@ -21,7 +25,7 @@ router.post('/sync', verifyAccessToken, async (req, res) => {
 })
 
 // GET /api/settlements?weekEnd=YYYY-MM-DD|all — the Instant Settlement tab.
-router.get('/', verifyAccessToken, requireRole(['ADMIN', 'REVIEWER']), async (req, res) => {
+router.get('/', verifyAccessToken, requirePermission('reports.settlement'), async (req, res) => {
   const weeks = await prisma.settlementWeek.findMany({ orderBy: { weekEnd: 'desc' } })
   const wanted = req.query.weekEnd === 'all' ? null : (req.query.weekEnd || weeks.find((w) => w.count > 0)?.weekEnd || weeks[0]?.weekEnd)
   const settled = await prisma.settledPack.findMany({

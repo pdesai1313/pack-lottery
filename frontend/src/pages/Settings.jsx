@@ -5,6 +5,7 @@ import { getUsers, createUser, updateUser } from '../api/users'
 import { getLotterySettings, updateLotterySettings, testLotteryConnection } from '../api/lottery'
 import { Link } from 'react-router-dom'
 import { getDummies, saveDummyBooks } from '../api/settings_dummies'
+import AccessEditor, { AccessSummary, useCatalog } from '../components/AccessEditor'
 
 function SettingsPanel() {
   const qc = useQueryClient()
@@ -363,6 +364,8 @@ function UsersPanel() {
   const { data: users = [], isLoading } = useQuery({ queryKey: ['users'], queryFn: getUsers })
   // null = closed, 'create' = new user, otherwise the user being edited.
   const [modal, setModal] = useState(null)
+  const [accessFor, setAccessFor] = useState(null)
+  const { data: catalog } = useCatalog()
 
   const toggleMutation = useMutation({
     mutationFn: ({ id, active }) => updateUser(id, { active }),
@@ -372,22 +375,28 @@ function UsersPanel() {
   return (
     <div className="card">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="font-medium">Users</h3>
+        <div>
+          <h3 className="font-medium">Users &amp; Access</h3>
+          <p className="text-gray-400 text-xs mt-0.5">Choose what each person can see and do. Admins always have full access.</p>
+        </div>
         <button className="btn-primary btn-sm" onClick={() => setModal('create')}>+ Add User</button>
       </div>
 
       {modal && <UserModal initial={modal === 'create' ? null : modal} onClose={() => setModal(null)} />}
+      {accessFor && <AccessEditor user={accessFor} onClose={() => setAccessFor(null)} />}
 
       {isLoading ? <p className="text-gray-400 text-xs">Loading…</p> : (
         <div className="divide-y divide-gray-50">
           {users.map((u) => (
-            <div key={u.id} className={`flex items-center justify-between py-2 ${!u.active ? 'opacity-50' : ''}`}>
-              <div>
+            <div key={u.id} className={`flex items-center justify-between gap-4 py-2.5 ${!u.active ? 'opacity-50' : ''}`}>
+              <div className="min-w-0">
                 <p className="font-medium text-sm">{u.name}</p>
                 <p className="text-gray-400 text-xs">{u.email}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0 hidden md:block"><AccessSummary user={u} catalog={catalog} /></div>
+              <div className="flex items-center gap-2 shrink-0">
                 <span className={`badge ${u.role === 'ADMIN' ? 'badge-red' : u.role === 'REVIEWER' ? 'badge-blue' : 'badge-green'}`}>{u.role}</span>
+                <button className="btn-primary btn-sm" onClick={() => setAccessFor(u)}>Access</button>
                 <button className="btn-secondary btn-sm" onClick={() => setModal(u)}>Edit</button>
                 <button
                   className={`btn-sm ${u.active ? 'btn-secondary' : 'btn-primary'}`}

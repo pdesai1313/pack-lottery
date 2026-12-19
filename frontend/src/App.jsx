@@ -34,18 +34,18 @@ export default function App() {
       <Route path="/" element={<AuthRedirect />} />
 
       <Route path="/dashboard" element={<ProtectedRoute><Layout><Dashboard /></Layout></ProtectedRoute>} />
-      <Route path="/shifts" element={<ProtectedRoute><Layout><Shifts /></Layout></ProtectedRoute>} />
-      <Route path="/shifts/:id/scan" element={<ProtectedRoute><Layout><LiveScan /></Layout></ProtectedRoute>} />
-      <Route path="/shifts/:id/commit" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><CommitShift /></Layout></ProtectedRoute>} />
-      <Route path="/shifts/:id/exceptions" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><Exceptions /></Layout></ProtectedRoute>} />
-      <Route path="/packs" element={<ProtectedRoute roles={['ADMIN']}><Layout><PackManagement /></Layout></ProtectedRoute>} />
-      <Route path="/dummy-barcodes" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><DummyBarcodes /></Layout></ProtectedRoute>} />
-      <Route path="/settings" element={<ProtectedRoute roles={['ADMIN']}><Layout><Settings /></Layout></ProtectedRoute>} />
-      <Route path="/reports" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><Reports /></Layout></ProtectedRoute>} />
-      <Route path="/audit" element={<ProtectedRoute roles={['ADMIN']}><Layout><AuditLog /></Layout></ProtectedRoute>} />
-      <Route path="/pos" element={<ProtectedRoute roles={['ADMIN']}><Layout><PosImport /></Layout></ProtectedRoute>} />
+      <Route path="/shifts" element={<ProtectedRoute perm="shifts"><Layout><Shifts /></Layout></ProtectedRoute>} />
+      <Route path="/shifts/:id/scan" element={<ProtectedRoute perm="shifts"><Layout><LiveScan /></Layout></ProtectedRoute>} />
+      <Route path="/shifts/:id/commit" element={<ProtectedRoute perm="shift.commit"><Layout><CommitShift /></Layout></ProtectedRoute>} />
+      <Route path="/shifts/:id/exceptions" element={<ProtectedRoute perm="shift.commit"><Layout><Exceptions /></Layout></ProtectedRoute>} />
+      <Route path="/packs" element={<ProtectedRoute perm="packs"><Layout><PackManagement /></Layout></ProtectedRoute>} />
+      <Route path="/dummy-barcodes" element={<ProtectedRoute perm="shifts"><Layout><DummyBarcodes /></Layout></ProtectedRoute>} />
+      <Route path="/settings" element={<ProtectedRoute admin><Layout><Settings /></Layout></ProtectedRoute>} />
+      <Route path="/reports" element={<ProtectedRoute perm={['reports.sales','reports.activated','reports.settlement','reports.deposits']}><Layout><Reports /></Layout></ProtectedRoute>} />
+      <Route path="/audit" element={<ProtectedRoute perm="audit"><Layout><AuditLog /></Layout></ProtectedRoute>} />
+      <Route path="/pos" element={<ProtectedRoute admin><Layout><PosImport /></Layout></ProtectedRoute>} />
       <Route path="/newspapers" element={<ProtectedRoute><Layout><Newspapers /></Layout></ProtectedRoute>} />
-      <Route path="/lottery" element={<ProtectedRoute roles={['ADMIN','REVIEWER']}><Layout><LotteryCommission /></Layout></ProtectedRoute>} />
+      <Route path="/lottery" element={<ProtectedRoute perm="commission"><Layout><LotteryCommission /></Layout></ProtectedRoute>} />
 
       {/* User management moved into Settings; keep old links working. */}
       <Route path="/users" element={<Navigate to="/settings" replace />} />

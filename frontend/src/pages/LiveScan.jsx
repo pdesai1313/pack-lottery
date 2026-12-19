@@ -474,8 +474,9 @@ export default function LiveScan() {
   const shiftId = parseInt(id, 10)
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
+  const { user, can } = useAuth()
+  const isAdmin = user?.role === 'ADMIN' // only Admins edit start tickets, and only on open shifts
+  const canCommit = can('shift.commit')
 
   const [rowInputs, setRowInputs] = useState({})
   const [rowErrors, setRowErrors] = useState({})
@@ -633,7 +634,7 @@ export default function LiveScan() {
             <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-xs font-bold px-2.5 py-0.5 rounded-md">{shift.shiftTag}</span>
           </div>
         </div>
-        {!isClosed && (
+        {!isClosed && canCommit && (
           <button
             className="btn-secondary btn-sm flex-shrink-0 font-bold"
             onClick={() => navigate(`/shifts/${shiftId}/commit`)}
@@ -803,6 +804,8 @@ export default function LiveScan() {
                         ) : (
                           <span className="text-sm font-extrabold text-slate-900 tabular-nums">{ps.startTicket}</span>
                         )
+                      ) : !isAdmin ? (
+                        <span className="text-xs font-bold text-slate-300" title="No start ticket — an admin can set it">—</span>
                       ) : (
                         <input
                           className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-center tabular-nums placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
@@ -977,7 +980,7 @@ export default function LiveScan() {
             isClosed={isClosed}
             scannedSale={totalAmount}
             bookSales={bookSales}
-            canCommit={true}
+            canCommit={canCommit}
             onCommit={() => navigate(`/shifts/${shiftId}/commit`)}
           />
         </div>
