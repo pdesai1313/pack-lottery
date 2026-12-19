@@ -294,6 +294,16 @@ model NewsPublication {
   sunUnits     Int      @default(0) @map("sun_units")
   sunCost      Float    @default(0) @map("sun_cost")
   sunPrice     Float    @default(0) @map("sun_price")
+  // ↑ legacy Weekday/Sat/Sun template (before 2026-12-18), no longer used.
+
+  // Delivery week, indexed by JS weekday (0 = Sunday … 6 = Saturday):
+  // [{ units, weekend }]. units 0 = not delivered that day; weekend = that
+  // day's copy is the weekend edition (weekend price). Null = not set up yet.
+  days         Json?
+  dailyCost    Float    @default(0) @map("daily_cost")
+  dailyPrice   Float    @default(0) @map("daily_price")
+  weekendCost  Float    @default(0) @map("weekend_cost")
+  weekendPrice Float    @default(0) @map("weekend_price")
 
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
@@ -335,12 +345,45 @@ model NewsLine {
   // Legacy POS-audit input (mode AUDIT, retired 2026-11-28). Kept so old
   // sheets still derive their missing copies; no longer written.
   posUnitsSold  Int?    @map("pos_units_sold")
+  // This copy was the weekend edition (snapshot from the schedule).
+  weekend       Boolean @default(false)
 
   day         NewsDay         @relation(fields: [dayId], references: [id], onDelete: Cascade)
   publication NewsPublication @relation(fields: [publicationId], references: [id])
 
   @@unique([dayId, publicationId])
   @@map("news_lines")
+}
+
+// Newspaper distributors and their billing week. weekStart / payDay are JS
+// weekdays (0 = Sunday). payDay null = paid the day after the week ends.
+// Publications and lines refer to a distributor by name.
+model NewsDistributor {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  weekStart Int      @default(1) @map("week_start")
+  payDay    Int?     @map("pay_day")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("news_distributors")
+}
+
+// A distributor's billing week marked paid. amountDue is what the app
+// calculated at the time, so later sheet edits show up as a difference.
+model NewsPayment {
+  id          Int      @id @default(autoincrement())
+  distributor String
+  periodStart String   @map("period_start")
+  periodEnd   String   @map("period_end")
+  amountDue   Float    @map("amount_due")
+  amountPaid  Float    @map("amount_paid")
+  billAmount  Float?   @map("bill_amount")
+  note        String   @default("")
+  paidAt      DateTime @default(now()) @map("paid_at")
+  paidById    Int      @map("paid_by_id")
+
+  @@unique([distributor, periodStart])
+  @@map("news_payments")
 }
 
 // Instant games the app knows about. Price and book size are properties of the

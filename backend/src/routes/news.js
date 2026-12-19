@@ -25,15 +25,29 @@ function dayType(date) {
   return dow === 0 ? 'sun' : dow === 6 ? 'sat' : 'weekday'
 }
 
-function templateLine(pub, type) {
+const dow = (date) => new Date(`${date}T00:00:00Z`).getUTCDay()
+
+// What the standing schedule says arrives on this date: { units, weekend },
+// or null when the paper isn't delivered that day. A paper whose week hasn't
+// been set up yet (days null) shows every day with 0 copies, so nothing
+// silently disappears from the sheet. Mirrors scheduledSlot in
+// frontend/src/lib/news.js.
+function scheduledSlot(pub, date) {
+  if (!Array.isArray(pub.days)) return { units: 0, weekend: false }
+  const d = pub.days[dow(date)]
+  return d && d.units > 0 ? { units: d.units, weekend: !!d.weekend } : null
+}
+
+function templateLine(pub, slot) {
   return {
     id: null,
     publicationId: pub.id,
     publication: pub,
     distributor: pub.distributor,
-    unitsReceived: pub[`${type}Units`],
-    costPerUnit: pub[`${type}Cost`],
-    salePrice: pub[`${type}Price`],
+    unitsReceived: slot.units,
+    weekend: slot.weekend,
+    costPerUnit: slot.weekend ? pub.weekendCost : pub.dailyCost,
+    salePrice: slot.weekend ? pub.weekendPrice : pub.dailyPrice,
     returnCount: null,
     missingCount: 0,
     posUnitsSold: null,
@@ -42,10 +56,23 @@ function templateLine(pub, type) {
 
 const byOrder = (a, b) => (a.publication.sortOrder - b.publication.sortOrder) || a.publication.name.localeCompare(b.publication.name)
 
+// Distributors are referenced by name; make sure every name in use has a row
+// (with a Monday–Sunday week until someone sets it).
+async function ensureDistributors() {
+  const [pubs, rows] = await Promise.all([
+    prisma.newsPublication.findMany({ select: { distributor: true } }),
+    prisma.newsDistributor.findMany({ select: { name: true } }),
+  ])
+  const have = new Set(rows.map((r) => r.name))
+  const missing = [...new Set(pubs.map((p) => p.distributor.trim()).filter((n) => n && !have.has(n)))]
+  if (missing.length) await prisma.newsDistributor.createMany({ data: missing.map((name) => ({ name })), skipDuplicates: true })
+}
+
 // ── Publications (standing schedule) ─────────────────────────────────────────
 
 const money = z.number().min(0)
 const units = z.number().int().min(0)
+const daySlot = z.object({ units: units, weekend: z.boolean() })
 const pubSchema = z.object({
   name: z.string().trim().min(1).max(100),
   distributor: z.string().trim().max(100).optional(),
@@ -54,6 +81,9 @@ const pubSchema = z.object({
   weekdayUnits: units.optional(), weekdayCost: money.optional(), weekdayPrice: money.optional(),
   satUnits: units.optional(),     satCost: money.optional(),     satPrice: money.optional(),
   sunUnits: units.optional(),     sunCost: money.optional(),     sunPrice: money.optional(),
+  days: z.array(daySlot).length(7).nullable().optional(),
+  dailyCost: money.optional(),   dailyPrice: money.optional(),
+  weekendCost: money.optional(), weekendPrice: money.optional(),
 })
 
 router.get('/publications', verifyAccessToken, async (req, res) => {
@@ -87,11 +117,10 @@ router.post('/publications/starter', verifyAccessToken, async (req, res) => {
   res.status(201).json({ added: missing })
 })
 
-// Schedule price fields → the line field they pre-fill, per day type.
+// Schedule price fields → the line field they pre-fill, by edition.
 const PRICE_FIELDS = {
-  weekdayCost: ['weekday', 'costPerUnit'], weekdayPrice: ['weekday', 'salePrice'],
-  satCost:     ['sat', 'costPerUnit'],     satPrice:     ['sat', 'salePrice'],
-  sunCost:     ['sun', 'costPerUnit'],     sunPrice:     ['sun', 'salePrice'],
+  dailyCost:   [false, 'costPerUnit'], dailyPrice:   [false, 'salePrice'],
+  weekendCost: [true, 'costPerUnit'],  weekendPrice: [true, 'salePrice'],
 }
 
 router.put('/publications/:id', verifyAccessToken, async (req, res) => {
@@ -108,12 +137,12 @@ router.put('/publications/:id', verifyAccessToken, async (req, res) => {
   }
 
   // Cost/price changes carry forward to sheets already saved for today or
-  // later, on matching day types — but only lines still at the old schedule
+  // later, on the matching edition — but only lines still at the old schedule
   // value. A price typed by hand for one day is left alone, and days before
   // fromDate are never touched (agreed 2026-11-28).
   const changes = Object.entries(PRICE_FIELDS)
     .filter(([field]) => result.data[field] !== undefined && result.data[field] !== before[field])
-    .map(([field, [type, lineField]]) => ({ type, lineField, from: before[field], to: result.data[field] }))
+    .map(([field, [weekend, lineField]]) => ({ weekend, lineField, from: before[field], to: result.data[field] }))
 
   const { pub, carried } = await prisma.$transaction(async (tx) => {
     const pub = await tx.newsPublication.update({ where: { id }, data: result.data })
@@ -126,7 +155,7 @@ router.put('/publications/:id', verifyAccessToken, async (req, res) => {
       for (const line of lines) {
         const data = {}
         for (const c of changes) {
-          if (dayType(line.day.date) === c.type && line[c.lineField] === c.from) data[c.lineField] = c.to
+          if (line.weekend === c.weekend && line[c.lineField] === c.from) data[c.lineField] = c.to
         }
         if (Object.keys(data).length) { await tx.newsLine.update({ where: { id: line.id }, data }); carried += 1 }
       }
@@ -142,8 +171,10 @@ router.put('/publications/:id', verifyAccessToken, async (req, res) => {
 
 // ── Daily sheet ──────────────────────────────────────────────────────────────
 
-// Returns the saved sheet merged with any active publication not on it yet,
-// pre-filled from the day-type template. Nothing is written until a save.
+// Returns the saved sheet merged with every active publication scheduled for
+// that weekday and not on it yet, pre-filled from the schedule. `others` are
+// active papers not due that day, offered as "add a paper" on the sheet.
+// Nothing is written until a save.
 router.get('/days/:date', verifyAccessToken, async (req, res) => {
   const date = DATE.safeParse(req.params.date)
   if (!date.success) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' })
@@ -156,9 +187,17 @@ router.get('/days/:date', verifyAccessToken, async (req, res) => {
 
   const saved = day?.lines || []
   const onSheet = new Set(saved.map((l) => l.publicationId))
-  const lines = [...saved, ...pubs.filter((p) => !onSheet.has(p.id)).map((p) => templateLine(p, type))].sort(byOrder)
+  const lines = [...saved], others = []
+  for (const p of pubs) {
+    if (onSheet.has(p.id)) continue
+    const slot = scheduledSlot(p, date.data)
+    if (slot) lines.push(templateLine(p, slot))
+    else others.push(templateLine(p, { units: 0, weekend: false }))
+  }
+  lines.sort(byOrder)
+  others.sort(byOrder)
 
-  res.json({ date: date.data, dayType: type, mode: day?.mode || 'EASY', saved: !!day, updatedAt: day?.updatedAt || null, lines })
+  res.json({ date: date.data, dayType: type, mode: day?.mode || 'EASY', saved: !!day, updatedAt: day?.updatedAt || null, lines, others })
 })
 
 const lineSchema = z.object({
@@ -168,6 +207,7 @@ const lineSchema = z.object({
   salePrice: money,
   returnCount: units.nullable(),
   missingCount: units.nullable().optional(),
+  weekend: z.boolean().optional(),
   posUnitsSold: units.nullable().optional(), // legacy; ignored on write
 }).refine((l) => (l.returnCount ?? 0) + (l.missingCount ?? 0) <= l.unitsReceived, { message: 'Returns plus missing cannot exceed units received' })
 
@@ -195,6 +235,7 @@ router.put('/days/:date', verifyAccessToken, async (req, res) => {
       const data = {
         unitsReceived: l.unitsReceived, costPerUnit: l.costPerUnit, salePrice: l.salePrice,
         returnCount: l.returnCount, missingCount: l.missingCount ?? 0,
+        ...(l.weekend !== undefined ? { weekend: l.weekend } : {}),
       }
       if (prior) {
         // A blank snapshot (distributor set after the line was first saved)
@@ -226,5 +267,106 @@ router.get('/range', verifyAccessToken, async (req, res) => {
   res.json(days.map((d) => ({ ...d, lines: d.lines.sort(byOrder) })))
 })
 
+// ── Distributors (billing week) ──────────────────────────────────────────────
+
+const weekday = z.number().int().min(0).max(6)
+const distSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  weekStart: weekday.optional(),
+  payDay: weekday.nullable().optional(),
+})
+
+router.get('/distributors', verifyAccessToken, async (req, res) => {
+  await ensureDistributors()
+  res.json(await prisma.newsDistributor.findMany({ orderBy: { name: 'asc' } }))
+})
+
+router.post('/distributors', verifyAccessToken, async (req, res) => {
+  const result = distSchema.safeParse(req.body)
+  if (!result.success) return res.status(400).json({ error: result.error.flatten() })
+  const exists = await prisma.newsDistributor.findUnique({ where: { name: result.data.name } })
+  if (exists) return res.status(409).json({ error: `${result.data.name} already exists` })
+  const d = await prisma.newsDistributor.create({ data: result.data })
+  await audit(prisma, req.user.id, 'CREATE', 'NEWS', d.id, `Added distributor ${d.name}`)
+  res.status(201).json(d)
+})
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+// A rename follows through to publications, saved lines and payments, which
+// all refer to the distributor by name.
+router.put('/distributors/:id', verifyAccessToken, async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  const result = distSchema.partial().safeParse(req.body)
+  if (!result.success) return res.status(400).json({ error: result.error.flatten() })
+  const before = await prisma.newsDistributor.findUnique({ where: { id } })
+  if (!before) return res.status(404).json({ error: 'Distributor not found' })
+  const rename = result.data.name && result.data.name !== before.name ? result.data.name : null
+  if (rename && await prisma.newsDistributor.findUnique({ where: { name: rename } })) {
+    return res.status(409).json({ error: `${rename} already exists` })
+  }
+  const d = await prisma.$transaction(async (tx) => {
+    const d = await tx.newsDistributor.update({ where: { id }, data: result.data })
+    if (rename) {
+      await tx.newsPublication.updateMany({ where: { distributor: before.name }, data: { distributor: rename } })
+      await tx.newsLine.updateMany({ where: { distributor: before.name }, data: { distributor: rename } })
+      await tx.newsPayment.updateMany({ where: { distributor: before.name }, data: { distributor: rename } })
+    }
+    return d
+  })
+  const end = (d.weekStart + 6) % 7
+  await audit(prisma, req.user.id, 'UPDATE', 'NEWS', id,
+    `Distributor ${rename ? `${before.name} → ${rename}` : d.name}: week ${DAY_NAMES[d.weekStart]}–${DAY_NAMES[end]}, paid ${d.payDay == null ? 'day after' : DAY_NAMES[d.payDay]}`)
+  res.json(d)
+})
+
+// ── Distributor payments ─────────────────────────────────────────────────────
+
+router.get('/payments', verifyAccessToken, async (req, res) => {
+  const q = z.object({ from: DATE, to: DATE }).safeParse(req.query)
+  if (!q.success) return res.status(400).json({ error: 'from and to required (YYYY-MM-DD)' })
+  const rows = await prisma.newsPayment.findMany({
+    where: { periodStart: { gte: q.data.from, lte: q.data.to } },
+    orderBy: { periodStart: 'desc' },
+  })
+  const users = await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.paidById))] } }, select: { id: true, name: true } })
+  const nameOf = Object.fromEntries(users.map((u) => [u.id, u.name]))
+  res.json(rows.map((r) => ({ ...r, paidByName: nameOf[r.paidById] || '' })))
+})
+
+const paymentSchema = z.object({
+  distributor: z.string().trim().min(1),
+  periodStart: DATE,
+  periodEnd: DATE,
+  amountDue: z.number(),
+  amountPaid: z.number().min(0),
+  billAmount: z.number().min(0).nullable().optional(),
+  note: z.string().max(300).optional(),
+})
+
+router.post('/payments', verifyAccessToken, async (req, res) => {
+  const result = paymentSchema.safeParse(req.body)
+  if (!result.success) return res.status(400).json({ error: result.error.flatten() })
+  const p = result.data
+  const data = { ...p, billAmount: p.billAmount ?? null, note: p.note || '', paidById: req.user.id, paidAt: new Date() }
+  const row = await prisma.newsPayment.upsert({
+    where: { distributor_periodStart: { distributor: p.distributor, periodStart: p.periodStart } },
+    update: data, create: data,
+  })
+  await audit(prisma, req.user.id, 'UPDATE', 'NEWS', row.id,
+    `Paid ${p.distributor} for ${p.periodStart}–${p.periodEnd}: $${p.amountPaid.toFixed(2)} (app $${p.amountDue.toFixed(2)}${p.billAmount != null ? `, bill $${p.billAmount.toFixed(2)}` : ''})`)
+  res.status(201).json(row)
+})
+
+router.delete('/payments/:id', verifyAccessToken, async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  const row = await prisma.newsPayment.findUnique({ where: { id } })
+  if (!row) return res.status(404).json({ error: 'Payment not found' })
+  await prisma.newsPayment.delete({ where: { id } })
+  await audit(prisma, req.user.id, 'DELETE', 'NEWS', id, `Undid payment to ${row.distributor} for ${row.periodStart}–${row.periodEnd} ($${row.amountPaid.toFixed(2)})`)
+  res.json({ status: 'ok' })
+})
+
 module.exports = router
+module.exports.scheduledSlot = scheduledSlot
 module.exports.dayType = dayType

@@ -4,8 +4,10 @@ import { ChevronLeft, ChevronRight, Minus, Plus, Printer, CalendarDays, Settings
 import {
   getNewsDay, saveNewsDay, getNewsRange, getPublications,
   createPublication, updatePublication, addStarterPublications,
+  getDistributors, createDistributor, updateDistributor,
 } from '../api/news'
-import { computeLine, summarize, returnSlip, missingOf } from '../lib/news'
+import { computeLine, summarize, returnSlip, missingOf, DAY_SHORT } from '../lib/news'
+import DistributorBills from '../components/news/DistributorBills'
 
 // ── Formatting & dates ────────────────────────────────────────────────────────
 
@@ -41,7 +43,6 @@ function periodRange(date, period) {
 function prettyDate(date) {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 }
-const DAY_TYPE_LABEL = { weekday: 'Weekday', sat: 'Saturday', sun: 'Sunday' }
 
 const toPayload = (sheet) => ({
   mode: 'EASY',
@@ -52,8 +53,20 @@ const toPayload = (sheet) => ({
     salePrice: l.salePrice,
     returnCount: l.returnCount,
     missingCount: l.missingCount ?? 0,
+    weekend: !!l.weekend,
   })),
 })
+
+// Sheet lines grouped under their distributor, groups A–Z.
+function byDistributor(lines) {
+  const groups = new Map()
+  for (const l of lines) {
+    const name = (l.distributor || l.publication?.distributor || '').trim() || 'No distributor'
+    if (!groups.has(name)) groups.set(name, [])
+    groups.get(name).push(l)
+  }
+  return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+}
 
 // ── Small inputs ──────────────────────────────────────────────────────────────
 
@@ -162,11 +175,14 @@ function Metric({ label, value }) {
 
 // ── Standing schedule editor ─────────────────────────────────────────────────
 
-const TEMPLATE_GROUPS = [
-  { key: 'weekday', label: 'Mon–Fri' },
-  { key: 'sat',     label: 'Saturday' },
-  { key: 'sun',     label: 'Sunday' },
-]
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] // Mon … Sun, as JS weekdays
+
+// The paper's delivery week; papers set up before the 7-day schedule start
+// from their old Weekday / Saturday / Sunday counts.
+function weekOf(pub) {
+  if (Array.isArray(pub.days)) return pub.days
+  return [0, 1, 2, 3, 4, 5, 6].map((d) => ({ units: d === 0 ? pub.sunUnits : d === 6 ? pub.satUnits : pub.weekdayUnits, weekend: false }))
+}
 
 function PubRow({ pub, distributors }) {
   const qc = useQueryClient()
@@ -182,38 +198,69 @@ function PubRow({ pub, distributors }) {
     onError: (e) => setError(typeof e.response?.data?.error === 'string' ? e.response.data.error : 'Save failed'),
   })
   const save = (field, value) => { if (value !== pub[field]) mutation.mutate({ [field]: value }) }
-  const sunMatchesSat = pub.sunCost === pub.satCost && pub.sunPrice === pub.satPrice
+  const week = weekOf(pub)
+  const setDay = (d, patch) => {
+    const next = week.map((x, i) => (i === d ? { ...x, ...patch } : { ...x }))
+    if (!next[d].units) next[d].weekend = false
+    mutation.mutate({ days: next })
+  }
+  // Monday's count onto Tue–Sat: Tue–Sat days already delivered, or all of
+  // them when Monday is the only day filled in so far.
+  const copyMonday = () => {
+    const targets = [2, 3, 4, 5, 6].filter((d) => week[d].units > 0)
+    const fill = targets.length ? targets : [2, 3, 4, 5, 6]
+    mutation.mutate({ days: week.map((x, i) => (fill.includes(i) ? { ...x, units: week[1].units } : { ...x })) })
+  }
+  const hasWeekend = week.some((d) => d.units > 0 && d.weekend)
+  const names = [...new Set([...distributors.map((d) => d.name), pub.distributor].filter(Boolean))]
 
   return (
-    <tr className={`border-b border-slate-100 ${pub.active ? '' : 'opacity-50'}`}>
+    <tr className={`border-b border-slate-100 align-top ${pub.active ? '' : 'opacity-50'}`}>
       <td className="px-2 py-2">
         <input defaultValue={pub.name} onBlur={(e) => e.target.value.trim() && save('name', e.target.value.trim())}
-          className="w-40 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:border-blue-600" />
+          className="w-36 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:border-blue-600" />
+        <select value={pub.distributor} onChange={(e) => save('distributor', e.target.value)}
+          className="mt-1 block w-36 px-1.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-blue-600">
+          {!pub.distributor && <option value="">No distributor</option>}
+          {names.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
         {error && <p className="text-[10px] font-semibold text-rose-600 mt-0.5">{error}</p>}
         {note && <p className="text-[10px] font-semibold text-emerald-700 mt-0.5">{note}</p>}
       </td>
-      <td className="px-2 py-2">
-        <input defaultValue={pub.distributor} list="news-distributors" placeholder="Distributor…" onBlur={(e) => save('distributor', e.target.value.trim())}
-          className="w-36 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:border-blue-600" />
-      </td>
-      {TEMPLATE_GROUPS.map((g) => (
-        <td key={g.key} className={`px-2 py-2 ${g.key === 'sun' ? 'bg-indigo-50/40' : g.key === 'sat' ? 'bg-sky-50/40' : ''}`}>
-          <div className="flex items-center gap-1">
-            <input type="number" min={0} defaultValue={pub[`${g.key}Units`]} title="Units received"
-              onBlur={(e) => save(`${g.key}Units`, Math.max(0, parseInt(e.target.value || '0', 10)))}
-              className="w-14 px-1.5 py-1.5 rounded-lg border border-slate-200 text-xs font-extrabold text-center tabular-nums focus:outline-none focus:border-blue-600" />
-            <MoneyInput value={pub[`${g.key}Cost`]} onCommit={(v) => save(`${g.key}Cost`, v)} className="w-[70px]" />
-            <MoneyInput value={pub[`${g.key}Price`]} onCommit={(v) => save(`${g.key}Price`, v)} className="w-[70px]" />
-          </div>
-          {g.key === 'sun' && !sunMatchesSat && (
-            <button onClick={() => mutation.mutate({ sunCost: pub.satCost, sunPrice: pub.satPrice })}
-              className="mt-1 text-[10px] font-bold text-indigo-700 hover:text-indigo-900 hover:underline"
-              title="Copy Saturday's cost and price into Sunday">
-              Same price as Saturday
+      {WEEK_ORDER.map((d) => {
+        const slot = week[d]
+        const on = slot.units > 0
+        return (
+          <td key={d} className={`px-1 py-2 text-center ${on && slot.weekend ? 'bg-amber-50' : ''}`}>
+            <input key={`${d}-${slot.units}`} type="number" min={0} defaultValue={slot.units || ''} placeholder="–"
+              title={`${DAY_SHORT[d]} copies (blank = no delivery)`}
+              onBlur={(e) => { const v = Math.max(0, parseInt(e.target.value || '0', 10) || 0); if (v !== (slot.units || 0)) setDay(d, { units: v }) }}
+              className={`w-12 px-1 py-1.5 rounded-lg border text-xs font-extrabold text-center tabular-nums focus:outline-none focus:border-blue-600 ${on ? 'border-slate-300 text-slate-900' : 'border-dashed border-slate-200 text-slate-400 bg-slate-50'}`} />
+            <button disabled={!on} onClick={() => setDay(d, { weekend: !slot.weekend })}
+              title={on ? (slot.weekend ? 'Weekend edition — click for regular' : 'Mark as weekend edition') : 'No delivery'}
+              className={`mt-1 block mx-auto px-1.5 rounded text-[10px] font-extrabold ${!on ? 'invisible' : slot.weekend ? 'bg-amber-400 text-white' : 'text-slate-300 hover:text-amber-500'}`}>
+              ★{slot.weekend ? ' Wknd' : ''}
             </button>
-          )}
-        </td>
-      ))}
+          </td>
+        )
+      })}
+      <td className="px-1 py-2">
+        <button onClick={copyMonday} disabled={!week[1].units} title="Copy Monday's count to Tue–Sat"
+          className="mt-1 px-1.5 py-1 rounded-lg border border-slate-200 text-[10px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-30 whitespace-nowrap">Mon →</button>
+      </td>
+      <td className="px-2 py-2">
+        <div className="flex items-center gap-1">
+          <MoneyInput value={pub.dailyCost} onCommit={(v) => save('dailyCost', v)} className="w-[74px]" />
+          <MoneyInput value={pub.dailyPrice} onCommit={(v) => save('dailyPrice', v)} className="w-[74px]" />
+        </div>
+      </td>
+      <td className={`px-2 py-2 ${hasWeekend ? 'bg-amber-50/60' : 'opacity-40'}`}>
+        <div className="flex items-center gap-1">
+          <MoneyInput value={pub.weekendCost} onCommit={(v) => save('weekendCost', v)} className="w-[74px]" />
+          <MoneyInput value={pub.weekendPrice} onCommit={(v) => save('weekendPrice', v)} className="w-[74px]" />
+        </div>
+        {!hasWeekend && <p className="text-[9px] font-semibold text-slate-400 mt-0.5">Tag a day ★ to use</p>}
+      </td>
       <td className="px-2 py-2 text-center">
         <button onClick={() => mutation.mutate({ active: !pub.active })}
           className={`px-2 py-1 rounded-lg text-[11px] font-extrabold border ${pub.active ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-slate-100 border-slate-200 text-slate-500'}`}>
@@ -224,17 +271,54 @@ function PubRow({ pub, distributors }) {
   )
 }
 
+function DistributorRow({ d }) {
+  const qc = useQueryClient()
+  const [error, setError] = useState('')
+  const mutation = useMutation({
+    mutationFn: (data) => updateDistributor(d.id, data),
+    onSuccess: () => { setError(''); qc.invalidateQueries({ queryKey: ['news'] }) },
+    onError: (e) => setError(typeof e.response?.data?.error === 'string' ? e.response.data.error : 'Save failed'),
+  })
+  const end = (d.weekStart + 6) % 7
+  return (
+    <div className="flex items-center gap-2 flex-wrap py-1.5">
+      <input defaultValue={d.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== d.name) mutation.mutate({ name: v }) }}
+        className="w-44 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:border-blue-600" />
+      <span className="text-[11px] font-bold text-slate-500">Week runs</span>
+      <select value={d.weekStart} onChange={(e) => mutation.mutate({ weekStart: Number(e.target.value) })}
+        className="px-1.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-800">
+        {DAY_SHORT.map((n, i) => <option key={i} value={i}>{n}</option>)}
+      </select>
+      <span className="text-xs font-extrabold text-slate-700">→ {DAY_SHORT[end]}</span>
+      <span className="text-[11px] font-bold text-slate-500 ml-2">Paid on</span>
+      <select value={d.payDay ?? ''} onChange={(e) => mutation.mutate({ payDay: e.target.value === '' ? null : Number(e.target.value) })}
+        className="px-1.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-800">
+        <option value="">Day after week ends ({DAY_SHORT[d.weekStart]})</option>
+        {DAY_SHORT.map((n, i) => <option key={i} value={i}>{n} after week ends</option>)}
+      </select>
+      {error && <span className="text-[11px] font-semibold text-rose-600">{error}</span>}
+    </div>
+  )
+}
+
 function ScheduleEditor({ onClose }) {
   const qc = useQueryClient()
   const { data: pubs = [] } = useQuery({ queryKey: ['news', 'publications'], queryFn: getPublications })
+  const { data: distributors = [] } = useQuery({ queryKey: ['news', 'distributors', pubs.length], queryFn: getDistributors })
   const [name, setName] = useState('')
   const [distributor, setDistributor] = useState('')
+  const [newDist, setNewDist] = useState('')
   const [error, setError] = useState('')
   const refresh = () => qc.invalidateQueries({ queryKey: ['news'] })
 
   const add = useMutation({
     mutationFn: () => createPublication({ name: name.trim(), distributor: distributor.trim() }),
     onSuccess: () => { setName(''); setError(''); refresh() },
+    onError: (e) => setError(typeof e.response?.data?.error === 'string' ? e.response.data.error : 'Could not add'),
+  })
+  const addDist = useMutation({
+    mutationFn: () => createDistributor({ name: newDist.trim() }),
+    onSuccess: () => { setNewDist(''); setError(''); refresh() },
     onError: (e) => setError(typeof e.response?.data?.error === 'string' ? e.response.data.error : 'Could not add'),
   })
   const starter = useMutation({ mutationFn: addStarterPublications, onSuccess: refresh })
@@ -248,56 +332,74 @@ function ScheduleEditor({ onClose }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const distributors = [...new Set(['Globe Direct', 'Hudson News', ...pubs.map((p) => p.distributor).filter(Boolean)])]
+  const grouped = [...new Set(pubs.map((p) => p.distributor || ''))].sort((a, b) => (a || '~').localeCompare(b || '~'))
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-start justify-center p-4 overflow-y-auto print:hidden">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl mt-8">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-7xl mt-8">
         <div className="h-1.5 w-full rounded-t-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-500" />
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <div>
             <p className="text-lg font-extrabold text-slate-900">Standing Draw Schedule</p>
-            <p className="text-xs font-semibold text-slate-500">Defaults per publication. Each cell: units received · wholesale cost · cover price. Changes apply to days not yet saved.</p>
+            <p className="text-xs font-semibold text-slate-500">Copies per day (blank = no delivery) · ★ = weekend edition, billed at the weekend price. Changes apply to days not yet saved.</p>
           </div>
           <button onClick={close} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><X size={18} /></button>
         </div>
-        <datalist id="news-distributors">{distributors.map((d) => <option key={d} value={d} />)}</datalist>
+
+        <div className="px-5 py-3 border-b border-slate-100 bg-slate-50/60">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">Distributors · billing week</p>
+          {distributors.map((d) => <DistributorRow key={`${d.id}-${d.name}`} d={d} />)}
+          <div className="flex items-center gap-2 pt-1">
+            <input value={newDist} onChange={(e) => setNewDist(e.target.value)} placeholder="New distributor…"
+              onKeyDown={(e) => e.key === 'Enter' && newDist.trim() && addDist.mutate()}
+              className="w-44 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold focus:outline-none focus:border-blue-600" />
+            <button disabled={!newDist.trim() || addDist.isPending} onClick={() => addDist.mutate()}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 disabled:opacity-40">+ Add distributor</button>
+          </div>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gradient-to-r from-slate-100 via-indigo-50/60 to-slate-100 border-b-2 border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
               <tr>
                 <th className="px-2 py-2.5 text-left">Publication</th>
-                <th className="px-2 py-2.5 text-left">Distributor</th>
-                {TEMPLATE_GROUPS.map((g) => (
-                  <th key={g.key} className="px-2 py-2.5 text-left">
-                    {g.label}
-                    <span className="block text-[9px] font-bold text-slate-400 normal-case tracking-normal">Units · Cost · Price</span>
-                  </th>
-                ))}
+                {WEEK_ORDER.map((d) => <th key={d} className="px-1 py-2.5 text-center">{DAY_SHORT[d]}</th>)}
+                <th />
+                <th className="px-2 py-2.5 text-left">Regular<span className="block text-[9px] font-bold text-slate-400 normal-case tracking-normal">Cost · Price</span></th>
+                <th className="px-2 py-2.5 text-left">★ Weekend<span className="block text-[9px] font-bold text-slate-400 normal-case tracking-normal">Cost · Price</span></th>
                 <th className="px-2 py-2.5 text-center">Status</th>
               </tr>
             </thead>
-            <tbody>
-              {pubs.map((p) => <PubRow key={p.id} pub={p} distributors={distributors} />)}
-              {pubs.length === 0 && (
-                <tr><td colSpan={6} className="px-4 py-8 text-center text-sm font-semibold text-slate-400">No publications yet.</td></tr>
-              )}
-            </tbody>
+            {grouped.map((g) => (
+              <tbody key={g || 'none'}>
+                <tr className="bg-slate-50 border-b border-slate-200">
+                  <td colSpan={12} className="px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-indigo-700">{g || 'No distributor'}</td>
+                </tr>
+                {pubs.filter((p) => (p.distributor || '') === g).map((p) => <PubRow key={p.id} pub={p} distributors={distributors} />)}
+              </tbody>
+            ))}
+            {pubs.length === 0 && (
+              <tbody><tr><td colSpan={12} className="px-4 py-8 text-center text-sm font-semibold text-slate-400">No publications yet.</td></tr></tbody>
+            )}
           </table>
         </div>
         <div className="flex items-center gap-2 flex-wrap px-5 py-4 border-t border-slate-100">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="New publication…"
             onKeyDown={(e) => e.key === 'Enter' && name.trim() && add.mutate()}
             className="w-52 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20" />
-          <input value={distributor} onChange={(e) => setDistributor(e.target.value)} placeholder="Distributor…" list="news-distributors"
-            className="w-44 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20" />
+          <select value={distributor} onChange={(e) => setDistributor(e.target.value)}
+            className="w-44 px-2 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-blue-600">
+            <option value="">Distributor…</option>
+            {distributors.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
+          </select>
           <button disabled={!name.trim() || add.isPending} onClick={() => add.mutate()}
             className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold disabled:opacity-40">+ Add publication</button>
-          <button disabled={starter.isPending} onClick={() => starter.mutate()}
-            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">
-            Add starter list
-          </button>
-          {starter.data && <span className="text-xs font-semibold text-slate-500">{starter.data.added.length ? `Added ${starter.data.added.length}` : 'All starter titles already listed'}</span>}
+          {pubs.length === 0 && (
+            <button disabled={starter.isPending} onClick={() => starter.mutate()}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">
+              Add starter list
+            </button>
+          )}
           {error && <span className="text-xs font-semibold text-rose-600">{error}</span>}
         </div>
       </div>
@@ -373,6 +475,7 @@ export default function Newspapers() {
   const [sheet, setSheet] = useState(null)      // { date, mode, saved, lines }
   const [saveState, setSaveState] = useState({ status: 'idle', at: null, error: '' })
   const [showSchedule, setShowSchedule] = useState(false)
+  const [view, setView] = useState('sheet')     // sheet | bills
   const timer = useRef(null)
   const pending = useRef(null)                  // { date, sheet } awaiting debounce
   const inFlight = useRef(false)                // a save request is on the wire
@@ -450,6 +553,18 @@ export default function Newspapers() {
   const ready = sheet && sheet.date === date
   const blankReturns = ready ? sheet.lines.filter((l) => l.returnCount == null).length : 0
 
+  // Active papers not due today, e.g. an unscheduled delivery.
+  const others = ready ? (dayData?.others || []).filter((o) => !sheet.lines.some((l) => l.publicationId === o.publicationId)) : []
+  const addPaper = (
+    <select value="" onChange={(e) => {
+      const o = others.find((x) => String(x.publicationId) === e.target.value)
+      if (o) update({ ...sheet, lines: [...sheet.lines, { ...o }] })
+    }} className="px-2 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-600">
+      <option value="">+ Add a paper not due today…</option>
+      {others.map((o) => <option key={o.publicationId} value={o.publicationId}>{o.publication.name}</option>)}
+    </select>
+  )
+
   const th = 'px-3 py-3 text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap'
   const td = 'px-3 py-2.5 text-right tabular-nums whitespace-nowrap'
 
@@ -464,20 +579,27 @@ export default function Newspapers() {
               <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Newspapers</h2>
             </div>
             <p className="text-slate-500 text-xs font-semibold mt-1 ml-[22px]">Morning delivery · evening returns · distributor credit</p>
+            <div className="flex gap-0.5 bg-slate-100 p-0.5 rounded-xl border border-slate-200/90 text-xs mt-3 ml-[22px] w-fit">
+              {[{ k: 'sheet', l: 'Daily sheet' }, { k: 'bills', l: 'Distributor bills' }].map((v) => (
+                <button key={v.k} onClick={() => setView(v.k)}
+                  className={`px-3 py-1.5 rounded-lg ${view === v.k ? 'bg-white text-slate-900 font-extrabold shadow-sm' : 'text-slate-600 font-bold hover:bg-white/60'}`}>{v.l}</button>
+              ))}
+            </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <button onClick={() => setShowSchedule(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">
               <Settings2 size={14} /> Standing schedule
             </button>
-            <button onClick={() => window.print()} disabled={slipGroups.length === 0}
+            {view === 'sheet' && <button onClick={() => window.print()} disabled={slipGroups.length === 0}
               title={slipGroups.length === 0 ? 'Enter returns to build a credit slip' : 'Print one slip per distributor'}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-extrabold shadow-sm disabled:opacity-40">
               <Printer size={14} /> Print return slip
-            </button>
+            </button>}
           </div>
         </div>
 
+        {view === 'bills' ? <DistributorBills onOpenDay={(d) => { setDate(d); setView('sheet') }} onOpenSchedule={() => setShowSchedule(true)} /> : <>
         {/* ── Date + mode bar ────────────────────────────────────────────── */}
         <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
           <div className="flex items-center gap-2 flex-wrap">
@@ -492,12 +614,11 @@ export default function Newspapers() {
             {date !== localToday() && (
               <button onClick={() => setDate(localToday())} className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">Today</button>
             )}
-            {dayData && (
-              <span className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold ${
-                dayData.dayType === 'sun' ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
-                : dayData.dayType === 'sat' ? 'bg-sky-50 border-sky-200 text-sky-700'
-                : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}>{DAY_TYPE_LABEL[dayData.dayType]} schedule</span>
+            {ready && (
+              <span className="px-2.5 py-1 rounded-lg border bg-slate-50 border-slate-200 text-xs font-extrabold text-slate-700">
+                {sheet.lines.length} paper{sheet.lines.length !== 1 ? 's' : ''} today
+                {sheet.lines.some((l) => l.weekend) && <span className="ml-1.5 text-amber-600">· ★ weekend edition</span>}
+              </span>
             )}
             <span className="text-xs font-semibold text-slate-400">
               {saveState.status === 'saving' ? 'Saving…'
@@ -598,11 +719,19 @@ export default function Newspapers() {
         {isLoading || !ready ? (
           <p className="text-slate-400 text-sm">Loading…</p>
         ) : sheet.lines.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
-            <p className="text-sm font-extrabold text-slate-900">No publications on the standing schedule</p>
-            <p className="text-xs font-semibold text-slate-500 mt-1">Add the papers you carry with their weekday, Saturday and Sunday defaults.</p>
-            <button onClick={() => setShowSchedule(true)} className="mt-4 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold">Open standing schedule</button>
-          </div>
+          others.length > 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
+              <p className="text-sm font-extrabold text-slate-900">No deliveries scheduled for {DAY_SHORT[new Date(`${date}T00:00:00Z`).getUTCDay()]}</p>
+              <p className="text-xs font-semibold text-slate-500 mt-1">If a paper came anyway, add it here.</p>
+              <div className="mt-4 flex justify-center">{addPaper}</div>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
+              <p className="text-sm font-extrabold text-slate-900">No publications on the standing schedule</p>
+              <p className="text-xs font-semibold text-slate-500 mt-1">Add the papers you carry and the days each one is delivered.</p>
+              <button onClick={() => setShowSchedule(true)} className="mt-4 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold">Open standing schedule</button>
+            </div>
+          )
         ) : (
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
             <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-3 border-b border-slate-100">
@@ -613,6 +742,7 @@ export default function Newspapers() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {others.length > 0 && addPaper}
                 {!sheet.saved && (
                   <button onClick={() => update({ ...sheet })}
                     className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">
@@ -629,7 +759,7 @@ export default function Newspapers() {
             </div>
             {!sheet.saved && (
               <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-[11px] font-bold text-amber-800">
-                Pre-filled from the {DAY_TYPE_LABEL[dayData.dayType]} schedule — not saved until you confirm or change something.
+                Pre-filled from the standing schedule for {DAY_SHORT[new Date(`${date}T00:00:00Z`).getUTCDay()]} — not saved until you confirm or change something.
               </div>
             )}
             <div className="overflow-x-auto">
@@ -649,14 +779,20 @@ export default function Newspapers() {
                   </tr>
                 </thead>
                 <tbody>
-                  {sheet.lines.map((l) => {
+                  {byDistributor(sheet.lines).flatMap(([name, group]) => [
+                    <tr key={`g-${name}`} className="bg-slate-50 border-b border-slate-200">
+                      <td colSpan={10} className="px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-indigo-700">{name}</td>
+                    </tr>,
+                    ...group.map((l) => {
                     const c = computeLine(l, sheet.mode)
                     const accent = c.pending ? 'border-l-transparent' : c.overCount ? 'border-l-rose-500' : c.missing > 0 ? 'border-l-amber-400' : 'border-l-emerald-500'
                     return (
                       <tr key={l.publicationId} className={`border-b border-slate-100 border-l-4 ${accent} ${c.overCount ? 'bg-rose-50/60' : ''}`}>
                         <td className="px-3 py-2.5">
-                          <p className="text-sm font-extrabold text-slate-900 whitespace-nowrap">{l.publication.name}</p>
-                          <p className="text-[11px] font-semibold text-slate-500">{l.distributor || l.publication.distributor || 'No distributor'}</p>
+                          <p className="text-sm font-extrabold text-slate-900 whitespace-nowrap">
+                            {l.publication.name}
+                            {l.weekend && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold align-middle">★ Weekend</span>}
+                          </p>
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <Stepper value={l.unitsReceived} onChange={(v) => updateLine(l.publicationId, {
@@ -666,10 +802,10 @@ export default function Newspapers() {
                           })} />
                         </td>
                         <td className="px-3 py-2.5">
-                          <PriceCell value={l.costPerUnit} scheduleValue={l.publication[`${dayData.dayType}Cost`]} onCommit={(v) => updateLine(l.publicationId, { costPerUnit: v })} />
+                          <PriceCell value={l.costPerUnit} scheduleValue={l.publication[l.weekend ? 'weekendCost' : 'dailyCost']} onCommit={(v) => updateLine(l.publicationId, { costPerUnit: v })} />
                         </td>
                         <td className="px-3 py-2.5">
-                          <PriceCell value={l.salePrice} scheduleValue={l.publication[`${dayData.dayType}Price`]} onCommit={(v) => updateLine(l.publicationId, { salePrice: v })} />
+                          <PriceCell value={l.salePrice} scheduleValue={l.publication[l.weekend ? 'weekendPrice' : 'dailyPrice']} onCommit={(v) => updateLine(l.publicationId, { salePrice: v })} />
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <Stepper value={l.returnCount} nullable max={l.unitsReceived - (l.missingCount ?? 0)} tone="amber" onChange={(v) => updateLine(l.publicationId, { returnCount: v })} />
@@ -687,7 +823,8 @@ export default function Newspapers() {
                         <td className={`${td} text-sm font-extrabold ${c.profit == null ? 'text-slate-300' : c.profit < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{fmt(c.profit)}</td>
                       </tr>
                     )
-                  })}
+                  }),
+                  ])}
                 </tbody>
                 <tfoot className="bg-slate-900 text-white">
                   <tr>
@@ -706,9 +843,10 @@ export default function Newspapers() {
             </div>
           </div>
         )}
+        </>}
       </div>
 
-      {ready && <ReturnSlip date={date} sheet={sheet} />}
+      {view === 'sheet' && ready && <ReturnSlip date={date} sheet={sheet} />}
       {showSchedule && <ScheduleEditor onClose={() => { setShowSchedule(false); qc.invalidateQueries({ queryKey: ['news'] }) }} />}
     </div>
   )

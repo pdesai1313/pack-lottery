@@ -113,3 +113,72 @@ export function returnSlip(day) {
   }
   return Object.values(groups).sort((a, b) => a.name.localeCompare(b.name))
 }
+
+// ── Standing schedule & distributor billing weeks ────────────────────────────
+
+export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+export const dowOf = (date) => new Date(`${date}T00:00:00Z`).getUTCDay()
+export function addDays(date, n) {
+  const d = new Date(`${date}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+// What the schedule says arrives on a date ({ units, weekend } or null).
+// Mirrors scheduledSlot in backend/src/routes/news.js. A paper whose week was
+// never set up (days null) has no expected deliveries here.
+export function scheduledSlot(pub, date) {
+  if (!Array.isArray(pub.days)) return null
+  const d = pub.days[dowOf(date)]
+  return d && d.units > 0 ? { units: d.units, weekend: !!d.weekend } : null
+}
+
+// The billing week containing `date` for a distributor whose week starts on
+// weekday `weekStart`, and the day it is paid (payDay null = day after).
+export function cycleFor(date, weekStart = 1) {
+  const from = addDays(date, -((dowOf(date) - weekStart + 7) % 7))
+  return { from, to: addDays(from, 6) }
+}
+export function payDateFor(to, payDay) {
+  if (payDay == null) return addDays(to, 1)
+  return addDays(to, ((payDay - dowOf(to) + 7) % 7) || 7)
+}
+
+// One distributor's bill for one billing week.
+//   Owed = Delivery cost (every copy received) − Credit (returns + missing)
+// Lines still waiting on returns count their delivery cost with no credit yet,
+// so "owed" is an upper bound until every return is in.
+// `since`: first day this distributor has anything on a sheet — earlier days
+// are before the store started using the module and are never flagged.
+export function billFor(distributor, cycle, days, pubs, today, since = cycle.from) {
+  const rows = []
+  let deliveryCost = 0, credit = 0, copies = 0, returns = 0, missing = 0, pendingLines = 0
+  const notEntered = []
+  for (let date = cycle.from; date <= cycle.to; date = addDays(date, 1)) {
+    const day = days.find((d) => d.date === date)
+    const lines = (day?.lines || []).filter((l) => distributorOf(l) === distributor)
+    for (const l of lines) {
+      const c = computeLine(l, day.mode)
+      if (!c.received && c.pending) continue
+      deliveryCost += c.deliveryCost
+      copies += c.received
+      if (c.pending) pendingLines += 1
+      else { credit += c.refund; returns += c.returns; missing += c.missing }
+      rows.push({ date, title: l.publication?.name || '', weekend: !!l.weekend, received: c.received, cost: l.costPerUnit,
+        deliveryCost: c.deliveryCost, returns: c.returns, missing: c.missing, credit: c.refund, pending: c.pending })
+    }
+    // Scheduled deliveries for this distributor with nothing on the sheet.
+    if (date <= today && date >= since) {
+      const onSheet = new Set(lines.map((l) => l.publicationId))
+      const due = pubs.filter((p) => p.active && (p.distributor || '').trim() === distributor && scheduledSlot(p, date) && !onSheet.has(p.id))
+      if (due.length) notEntered.push({ date, titles: due.map((p) => p.name) })
+    }
+  }
+  deliveryCost = r2(deliveryCost)
+  credit = r2(credit)
+  return {
+    distributor, ...cycle, rows, copies, returns, missing, pendingLines, notEntered,
+    deliveryCost, credit, owed: r2(deliveryCost - credit),
+    open: today <= cycle.to,
+  }
+}
