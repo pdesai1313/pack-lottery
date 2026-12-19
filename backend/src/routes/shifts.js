@@ -59,6 +59,17 @@ router.get('/', verifyAccessToken, requirePermission('shifts'), async (req, res)
       bookSales:  { select: { amount: true } },
     },
   })
+  // A later shift's cash and scans cover the whole day so far, so its
+  // short/over is a running day figure. Flag shifts that aren't the first of
+  // their day (same date-then-creation order as Reports and the commit chain).
+  const firstOfDay = {}
+  const dates = [...new Set(shifts.map((s) => s.date))]
+  for (const d of await prisma.shift.findMany({
+    where: { date: { in: dates } },
+    orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+    select: { id: true, date: true },
+  })) if (!(d.date in firstOfDay)) firstOfDay[d.date] = d.id
+
   res.json(shifts.map((s) => {
     const { packSales, packStates, bookSales, ...rest } = s
     const bookAmount = bookSales.reduce((sum, b) => sum + b.amount, 0)
@@ -71,7 +82,7 @@ router.get('/', verifyAccessToken, requirePermission('shifts'), async (req, res)
     // Same figure the shift's scan page shows (lib/reconcile.js).
     const scanned = packStates.reduce((sum, ps) => sum + (ps.computedAmount || 0), 0)
     const { overShort, status: overShortStatus } = shiftReconciliation(s, scanned + bookAmount)
-    return { ...rest, totalAmount, totalUnits, overShort, overShortStatus }
+    return { ...rest, totalAmount, totalUnits, overShort, overShortStatus, dayRunning: firstOfDay[s.date] !== s.id }
   }))
 })
 

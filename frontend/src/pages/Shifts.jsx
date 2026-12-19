@@ -237,7 +237,10 @@ function CreateShiftLoader({ onClose, openShifts }) {
 
 // Short/over as calculated by the server (lib/reconcile.js) — the same
 // figure as the shift page's Overall Total. Hidden until Actual COH is entered.
-function OverShortBadge({ value, status }) {
+// For a later shift of the day the figure covers the whole day so far (its
+// cash and scans are day totals), so it's marked "day so far" — adding the
+// badges of one day together would double-count.
+function OverShortBadge({ value, status, dayRunning }) {
   if (!status) return <div className="w-[92px] flex-shrink-0 hidden sm:block" />
   const balanced = status === 'BALANCED'
   const over = status === 'OVER'
@@ -246,9 +249,12 @@ function OverShortBadge({ value, status }) {
     : 'bg-rose-50 text-rose-700 border-rose-200'
   return (
     <div className={`w-[92px] flex-shrink-0 rounded-md border px-2 py-1 text-center ${cls}`}
-      title="Actual cash on hand minus expected (same as Overall Total on the shift page)">
+      title={dayRunning
+        ? 'Whole day so far, through this shift (same as Overall Total on the shift page). Reports shows only this shift’s change.'
+        : 'Actual cash on hand minus expected (same as Overall Total on the shift page)'}>
       <div className="text-[10px] font-bold uppercase tracking-wider leading-none">{balanced ? 'Balanced' : over ? 'Over' : 'Short'}</div>
       {!balanced && <div className="text-xs font-extrabold tabular-nums mt-0.5">{fmt(Math.abs(value))}</div>}
+      {dayRunning && <div className="text-[9px] font-semibold opacity-70 leading-none mt-0.5">day so far</div>}
     </div>
   )
 }
@@ -301,7 +307,7 @@ function ShiftCard({ s, user, isAdmin, canCommit, onScan, onCommit, onView, onRe
         )}
 
         {/* Short / over — same figure as the scan page's Overall Total */}
-        <OverShortBadge value={s.overShort} status={s.overShortStatus} />
+        <OverShortBadge value={s.overShort} status={s.overShortStatus} dayRunning={s.dayRunning} />
 
         {/* Actions */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
