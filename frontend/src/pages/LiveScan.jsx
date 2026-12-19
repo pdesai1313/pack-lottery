@@ -168,6 +168,21 @@ function bookLabel(b) {
   return p ? `${p.packId}${p.gameName ? ` · ${p.gameName}` : ''} · $${b.ticketValue} × ${b.packSize}` : `$${b.ticketValue} × ${b.packSize}`
 }
 
+// What's in the bin: this shift's scanned book, else the bin's current book
+// from its last committed scan (server-derived), else the bin's own label.
+function binSubtitle(ps) {
+  const b = ps.book
+  if (b?.empty) return 'Empty bin'
+  if (b?.gameNumber) return b.name || `Game ${b.gameNumber}`
+  return ps.pack.gameName || `$${ps.pack.ticketValue.toFixed(0)} Pack`
+}
+function binTitle(ps) {
+  const b = ps.book
+  if (b?.empty) return `Empty since ${b.since}${b.wasGameNumber ? ` — was ${b.wasName || `game ${b.wasGameNumber}`}` : ''}`
+  if (b?.gameNumber) return `Game ${b.gameNumber}${b.name ? ` · ${b.name}` : ''} · book ${b.bookNumber}${b.source === 'scan' ? ' (scanned this shift)' : b.since ? ` · in this bin since ${b.since}` : ''} — bin ${ps.pack.gameName || ''} $${ps.pack.ticketValue} × ${ps.pack.packSize}`
+  return `${ps.pack.gameName || ''} $${ps.pack.ticketValue} × ${ps.pack.packSize}`
+}
+
 function parseScan(raw) {
   const b = raw.trim()
   if (!/^\d{13,}$/.test(b)) return null
@@ -628,7 +643,7 @@ function CommitDialog({ shift, shiftId, packStates, instantSale, totalUnits, sca
                         <div className="min-w-0">
                           <p className="text-sm font-extrabold text-slate-900 tabular-nums">
                             {ps.pack.packId}
-                            <span className="ml-2 text-[11px] font-semibold text-slate-500">{ps.pack.gameName || `$${ps.pack.ticketValue.toFixed(0)} Pack`}</span>
+                            <span className="ml-2 text-[11px] font-semibold text-slate-500" title={binTitle(ps)}>{binSubtitle(ps)}</span>
                           </p>
                           <p className="text-[11px] font-semibold text-slate-500 tabular-nums mt-0.5">
                             {ps.startTicket ?? '—'} → {ps.endTicket ?? '—'} · {ps.computedUnits ?? '—'} units · {ps.computedAmount != null ? fmt(ps.computedAmount) : '—'}
@@ -973,8 +988,8 @@ export default function LiveScan() {
                     {/* Pack */}
                     <td className="px-3 py-2.5 w-[120px]">
                       <p className="text-sm font-extrabold text-slate-900 tracking-tight whitespace-nowrap tabular-nums">{ps.pack.packId}</p>
-                      <p className="text-[11px] font-semibold text-slate-500 mt-0.5 whitespace-nowrap">
-                        {ps.pack.gameName || `$${ps.pack.ticketValue.toFixed(0)} Pack`}
+                      <p className={`text-[11px] font-semibold mt-0.5 whitespace-nowrap truncate max-w-[150px] ${ps.book?.empty ? 'text-slate-400 italic' : 'text-slate-500'}`} title={binTitle(ps)}>
+                        {binSubtitle(ps)}
                       </p>
                     </td>
 

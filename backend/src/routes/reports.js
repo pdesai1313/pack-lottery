@@ -2,6 +2,7 @@ const express = require('express')
 const { z } = require('zod')
 const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken, requirePermission } = require('../middleware/auth')
+const { gameNames } = require('../lib/currentBook')
 const { parseTicketBarcode, isDummy, bookKey } = require('../lib/barcode')
 const { lookupGame } = require('../lib/games')
 const { settlementsFor, keyOf } = require('../lib/settlements')
@@ -84,13 +85,13 @@ router.get('/', verifyAccessToken, requirePermission('reports.sales', 'reports.a
   for (const s of shifts) {
     s.instantLines = [
       // Locked labels win; sales committed before 2026-12-12 fall back to the bin.
-      ...s.packSales.map((sale) => ({ amount: sale.amount, units: sale.unitsSold, pack: {
+      ...s.packSales.map((sale) => ({ amount: sale.amount, units: sale.unitsSold, gameNumber: sale.gameNumber, pack: {
         ...sale.pack,
         gameName: sale.gameName ?? sale.pack.gameName,
         ticketValue: sale.ticketValue ?? sale.pack.ticketValue,
       } })),
       // Game-number entries have no bin: group them by their own name and price.
-      ...s.bookSales.map((b) => ({ amount: b.amount, units: b.packSize, pack: b.pack || { gameName: b.gameName || `Game ${b.gameNumber}`, ticketValue: b.ticketValue } })),
+      ...s.bookSales.map((b) => ({ amount: b.amount, units: b.packSize, gameNumber: b.gameNumber || null, pack: b.pack || { gameName: b.gameName || `Game ${b.gameNumber}`, ticketValue: b.ticketValue } })),
     ]
   }
 
@@ -294,14 +295,22 @@ router.get('/', verifyAccessToken, requirePermission('reports.sales', 'reports.a
   }
 
   // ── By game ───────────────────────────────────────────────────────────────
+  // Sales committed from 2026-12-19 carry the game actually sold and show its
+  // real name; earlier sales keep their locked bin label (e.g. "$10 Pack").
+  const gameNumbersSeen = [...new Set(shifts.flatMap((s) => s.instantLines.map((l) => l.gameNumber)).filter(Boolean))]
+  const realNames = await gameNames(prisma, gameNumbersSeen, { portalLimit: 10 })
   const gameMap = {}
   for (const s of shifts) {
     for (const line of s.instantLines) {
-      // Keyed by name AND price so the page can group rows under their price
-      // tier; the same name at two prices stays two rows.
-      const name = line.pack.gameName || 'Other'
-      const key  = `${name}|${line.pack.ticketValue}`
-      if (!gameMap[key]) gameMap[key] = { gameName: name, ticketValue: line.pack.ticketValue, units: 0, amount: 0 }
+      // Keyed by game (or label) AND price so the page can group rows under
+      // their price tier; the same name at two prices stays two rows.
+      const price = line.pack.ticketValue
+      const key  = line.gameNumber ? `g:${line.gameNumber}|${price}` : `${line.pack.gameName || 'Other'}|${price}`
+      if (!gameMap[key]) {
+        gameMap[key] = line.gameNumber
+          ? { gameName: realNames[line.gameNumber] || `Game ${line.gameNumber}`, gameNumber: line.gameNumber, ticketValue: price, units: 0, amount: 0 }
+          : { gameName: line.pack.gameName || 'Other', gameNumber: null, ticketValue: price, units: 0, amount: 0 }
+      }
       gameMap[key].units  += line.units
       gameMap[key].amount += line.amount
     }

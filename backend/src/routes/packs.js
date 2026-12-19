@@ -4,6 +4,7 @@ const { PrismaClient } = require('@prisma/client')
 const { verifyAccessToken, requirePermission } = require('../middleware/auth')
 const { audit } = require('../lib/audit')
 const { freezePackSales } = require('../lib/bookAware')
+const { currentBooks, gameNames } = require('../lib/currentBook')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -13,7 +14,8 @@ const packSchema = z.object({
   packSize: z.number().int().positive(),
   ticketValue: z.number().positive(),
   gameName: z.string().optional().nullable(),
-  scannerNumber: z.string().min(1),
+  // Retired from the UI 2026-12-19 (books rotate; the setup barcode goes stale).
+  scannerNumber: z.string().optional(),
 })
 
 router.get('/', verifyAccessToken, async (req, res) => {
@@ -21,7 +23,13 @@ router.get('/', verifyAccessToken, async (req, res) => {
     include: { scannerState: true },
     orderBy: { packId: 'asc' },
   })
-  res.json(packs)
+  // The book in each bin right now, from its last committed scan.
+  const current = await currentBooks(prisma, packs.map((p) => p.id))
+  const names = await gameNames(prisma, [...current.values()].map((c) => c.gameNumber || c.wasGameNumber))
+  res.json(packs.map((p) => {
+    const c = current.get(p.id)
+    return { ...p, currentBook: c ? { ...c, name: c.gameNumber ? names[c.gameNumber] || null : null, wasName: c.wasGameNumber ? names[c.wasGameNumber] || null : null } : null }
+  }))
 })
 
 router.post('/', verifyAccessToken, requirePermission('packs'), async (req, res) => {
@@ -32,7 +40,7 @@ router.post('/', verifyAccessToken, requirePermission('packs'), async (req, res)
   if (existing) return res.status(409).json({ error: 'Pack ID already exists' })
 
   const pack = await prisma.$transaction(async (tx) => {
-    const created = await tx.pack.create({ data: result.data })
+    const created = await tx.pack.create({ data: { scannerNumber: '', ...result.data } })
     await tx.scannerState.create({ data: { packId: created.id, lastCommittedTicket: 0 } })
     return created
   })

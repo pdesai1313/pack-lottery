@@ -168,6 +168,10 @@ model PackSale {
   ticketValue    Float?   @map("ticket_value")
   packSize       Int?     @map("pack_size")
   gameName       String?  @map("game_name")
+  // Game sold in this slice (from the scanned barcode), set at commit from
+  // 2026-12-19. Reports show this game's name; a game number's name never
+  // changes, so resolving it at read time cannot shift history.
+  gameNumber     String?  @map("game_number")
 
   pack  Pack  @relation(fields: [packId], references: [id])
   shift Shift @relation(fields: [shiftId], references: [id])

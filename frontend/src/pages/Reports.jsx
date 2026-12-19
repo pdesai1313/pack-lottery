@@ -410,6 +410,9 @@ export default function Reports() {
   const [newestFirst, setNewestFirst] = useState(true)
   const [showAtm, setShowAtm] = useState(null)         // null = decide from data
   const [openTiers, setOpenTiers] = useState({})
+  const [mixView, setMixView] = useState('price')      // price | game | top
+  const [mixMetric, setMixMetric] = useState('amount') // amount | units
+  const [allGames, setAllGames] = useState(false)
 
   useEffect(() => { setDayPage(1) }, [period, customFrom, customTo, pageSize, dayFilter, daySearch, newestFirst])
 
@@ -491,6 +494,13 @@ export default function Reports() {
       .sort((a, b) => b.amount - a.amount)
   }, [data])
   const topTier = tiers[0]
+  // Games: sales committed from 2026-12-19 carry the real game (gameNumber);
+  // earlier ones only have their bin label ("$10 Pack").
+  const games = useMemo(() => [...(data?.byGame || [])].sort((a, b) => b[mixMetric] - a[mixMetric]), [data, mixMetric])
+  const realGames = games.filter((g) => g.gameNumber)
+  const untracked = games.filter((g) => !g.gameNumber).reduce((t, g) => ({ amount: t.amount + g.amount, units: t.units + g.units }), { amount: 0, units: 0 })
+  const metricTotal = mixMetric === 'amount' ? (s?.instantSale || 0) : (s?.totalUnits || 0)
+  const metricFmt = (v) => (mixMetric === 'amount' ? fmt(v) : `${Number(v).toLocaleString()} tickets`)
   const avgTicket = s && s.totalUnits > 0 ? s.instantSale / s.totalUnits : null
 
   function jumpToDay(date) {
@@ -940,9 +950,117 @@ export default function Reports() {
           {/* ── By game type + revenue mix ──────────────────────────────────── */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-start">
             <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-100">
-                <p className="text-sm font-extrabold text-slate-900">By Game Type</p>
+              <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-3 border-b border-slate-100">
+                <p className="text-sm font-extrabold text-slate-900">Instant Sales Analytics</p>
+                <div className="flex items-center gap-2">
+                  <div className="flex gap-0.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90 text-xs">
+                    {[{ k: 'price', l: 'By ticket price' }, { k: 'game', l: 'By game' }, { k: 'top', l: 'Top 10' }].map((v) => (
+                      <button key={v.k} onClick={() => setMixView(v.k)}
+                        className={`px-3 py-1 rounded-lg transition-colors ${mixView === v.k ? 'bg-blue-600 text-white font-extrabold shadow-sm' : 'text-slate-700 font-bold hover:bg-white'}`}>
+                        {v.l}
+                      </button>
+                    ))}
+                  </div>
+                  {mixView !== 'price' && (
+                    <select value={mixMetric} onChange={(e) => setMixMetric(e.target.value)} title="Rank by"
+                      className="px-2 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-600">
+                      <option value="amount">by revenue</option>
+                      <option value="units">by tickets sold</option>
+                    </select>
+                  )}
+                </div>
               </div>
+              {mixView === 'game' && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-gradient-to-r from-slate-100 via-indigo-50/60 to-slate-100 border-b-2 border-slate-200 text-slate-700">
+                      <tr>
+                        <th className={`${th} text-left w-20`}>Price</th>
+                        <th className={`${th} text-left`}>Game</th>
+                        <th className={`${th} text-right`}>Tickets</th>
+                        <th className={`${th} text-right`}>Revenue</th>
+                        <th className={`${th} text-left w-[180px]`}>Share</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {games.length === 0 && (
+                        <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-400 text-xs font-semibold">No game data for this period.</td></tr>
+                      )}
+                      {(allGames ? games : games.slice(0, 10)).map((g) => {
+                        const share = pct(g[mixMetric], metricTotal)
+                        return (
+                          <tr key={`${g.gameNumber || g.gameName}|${g.ticketValue}`} className="border-b border-slate-100 hover:bg-slate-50/60">
+                            <td className="px-3 py-2"><DenomPill value={g.ticketValue} /></td>
+                            <td className="px-3 py-2">
+                              <span className="text-xs font-extrabold text-slate-900">{g.gameName}</span>
+                              {g.gameNumber
+                                ? <span className="ml-1.5 px-1.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-extrabold tabular-nums">{g.gameNumber}</span>
+                                : <span className="ml-1.5 px-1.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold" title="Committed before games were recorded on each sale (Dec 19) — shown by bin label">bin label</span>}
+                            </td>
+                            <td className={`${td} py-2 font-semibold text-slate-600`}>{g.units.toLocaleString()}</td>
+                            <td className={`${td} py-2 font-extrabold text-slate-900`}>{fmt(g.amount)}</td>
+                            <td className="px-3 py-2">
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                  <div className={`h-1.5 rounded-full ${denomTheme(g.ticketValue).bar}`} style={{ width: `${share}%` }} />
+                                </div>
+                                <span className="text-[11px] font-extrabold tabular-nums text-slate-600 w-11 text-right">{share.toFixed(1)}%</span>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                  {games.length > 10 && (
+                    <div className="px-4 py-2.5 border-t border-slate-100 text-center">
+                      <button onClick={() => setAllGames((v) => !v)} className="text-xs font-bold text-blue-700 hover:text-blue-900">
+                        {allGames ? 'Show top 10 only' : `Show all ${games.length} games`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {mixView === 'top' && (
+                <div className="p-4">
+                  {realGames.length === 0 ? (
+                    <p className="py-8 text-center text-xs font-semibold text-slate-400">
+                      No sales with a recorded game in this period yet — games are recorded on each sale from Dec 19.
+                    </p>
+                  ) : (
+                    <ol className="space-y-2">
+                      {realGames.slice(0, 10).map((g, i) => {
+                        const top = realGames[0][mixMetric] || 1
+                        return (
+                          <li key={`${g.gameNumber}|${g.ticketValue}`} className="flex items-center gap-3">
+                            <span className={`w-6 h-6 flex items-center justify-center rounded-lg text-[11px] font-extrabold tabular-nums ${i < 3 ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{i + 1}</span>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-extrabold text-slate-900 truncate" title={`Game ${g.gameNumber}`}>
+                                  {g.gameName} <span className="font-semibold text-slate-400 tabular-nums">· {g.gameNumber}</span>
+                                </span>
+                                <span className="flex items-center gap-1.5 flex-shrink-0">
+                                  <DenomPill value={g.ticketValue} />
+                                  <span className="text-xs font-extrabold text-slate-900 tabular-nums w-24 text-right">{metricFmt(g[mixMetric])}</span>
+                                </span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                                <div className={`h-1.5 rounded-full ${denomTheme(g.ticketValue).bar}`} style={{ width: `${(g[mixMetric] / top) * 100}%` }} />
+                              </div>
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  )}
+                  {untracked[mixMetric] > 0 && (
+                    <p className="mt-3 text-[11px] font-semibold text-slate-400">
+                      Not ranked: {metricFmt(untracked[mixMetric])} committed before games were recorded on each sale.
+                    </p>
+                  )}
+                </div>
+              )}
+              {mixView === 'price' && (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gradient-to-r from-slate-100 via-indigo-50/60 to-slate-100 border-b-2 border-slate-200 text-slate-700">
@@ -1027,6 +1145,7 @@ export default function Reports() {
                   )}
                 </table>
               </div>
+              )}
             </div>
 
             {/* Revenue mix insights */}

@@ -117,16 +117,18 @@ async function commitLine(db, { shift, ps, registered }) {
   let correctUnits = 0
   let correctAmount = 0
   let book = null
+  let prev = null
   const cur = parseTicketBarcode(ps.rawBarcode)
   const scannedBook = cur && cur.ticketNumber === ps.endTicket ? cur : null
   const operatorScanned = ps.endTicket != null && ps.endTicket !== ps.startTicket
   if (operatorScanned && effectiveStart != null) {
     // A book change since the slice's start is counted from the books' own
     // size and price. Otherwise: today's math.
+    prev = scannedBook ? await previousBarcode(db, { packId: ps.packId, shift, start: effectiveStart }) : null
     book = scannedBook ? bookUnits({
       start: effectiveStart,
       end: ps.endTicket,
-      prev: await previousBarcode(db, { packId: ps.packId, shift, start: effectiveStart }),
+      prev,
       cur: scannedBook,
       binPrice: ps.pack.ticketValue,
       registered,
@@ -145,7 +147,35 @@ async function commitLine(db, { shift, ps, registered }) {
     correctUnits = ps.computedUnits ?? 0
     correctAmount = ps.computedAmount ?? 0
   }
-  return { effectiveStart, correctStart, correctUnits, correctAmount, book, scannedBook }
+  const gameNumber = await soldGameNumber(db, { shift, ps, scannedBook, prev, registered })
+  return { effectiveStart, correctStart, correctUnits, correctAmount, book, scannedBook, gameNumber }
+}
+
+// Which game a committed slice sold, for its locked label (agreed 2026-12-19:
+// Reports show real game names for sales committed from then on).
+//   scanned real book          → that book's game (a book change counts under the new game)
+//   scanned dummy after a book → the book that sold out
+//   typed number / no scan     → the last real book scanned in this bin before this shift
+// Null when the bin has never been scanned with a barcode.
+async function soldGameNumber(db, { shift, ps, scannedBook, prev, registered }) {
+  if (scannedBook && !isDummy(scannedBook, registered)) return scannedBook.gameNumber
+  if (prev && !isDummy(prev, registered)) return prev.gameNumber
+  const recent = await db.packState.findMany({
+    where: {
+      packId: ps.packId,
+      rawBarcode: { not: null },
+      shiftId: { not: shift.id },
+      shift: { OR: [{ date: { lt: shift.date } }, { date: shift.date, createdAt: { lt: shift.createdAt } }] },
+    },
+    orderBy: [{ shift: { date: 'desc' } }, { shift: { createdAt: 'desc' } }],
+    take: 10,
+    select: { rawBarcode: true },
+  })
+  for (const r of recent) {
+    const bc = parseTicketBarcode(r.rawBarcode)
+    if (bc && !isDummy(bc, registered)) return bc.gameNumber
+  }
+  return null
 }
 
 // Duplicate scan = the same physical book (game + book number from the

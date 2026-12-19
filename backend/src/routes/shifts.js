@@ -9,6 +9,7 @@ const { shiftReconciliation } = require('../lib/reconcile')
 const { lookupGame, rememberManual, normaliseGameNumber, isDummy, parseTicketBarcode } = require('../lib/games')
 const { settlementsFor, keyOf } = require('../lib/settlements')
 const { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine, syncDuplicateFlags } = require('../lib/bookAware')
+const { currentBooks, gameNames } = require('../lib/currentBook')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -200,6 +201,24 @@ router.get('/:id/packstates', verifyAccessToken, requirePermission('shifts'), as
     ...ps,
     settlement: scanned[i] ? settled[keyOf(scanned[i].gameNumber, scanned[i].bookNumber)] || null : null,
   }))
+  // Which book each row is on: this shift's own scan if it has one, else the
+  // bin's current book from its last committed scan (lib/currentBook.js).
+  const current = await currentBooks(prisma, out.packStates.map((ps) => ps.packId))
+  const names = await gameNames(prisma, [
+    ...scanned.filter((b) => b && b.gameNumber !== '000').map((b) => b.gameNumber),
+    ...[...current.values()].map((c) => c.gameNumber || c.wasGameNumber),
+  ], { portalLimit: 5 })
+  out.packStates = out.packStates.map((ps, i) => {
+    const own = scanned[i] && scanned[i].ticketNumber === ps.endTicket && scanned[i].gameNumber !== '000' ? scanned[i] : null
+    const cb = current.get(ps.packId) || null
+    const book = own
+      ? { gameNumber: own.gameNumber, bookNumber: own.bookNumber, source: 'scan' }
+      : cb && !cb.empty ? { gameNumber: cb.gameNumber, bookNumber: cb.bookNumber, since: cb.since, source: 'last' }
+      : cb ? { empty: true, since: cb.since, wasGameNumber: cb.wasGameNumber, source: 'last' } : null
+    if (book?.gameNumber) book.name = names[book.gameNumber] || null
+    if (book?.wasGameNumber) book.wasName = names[book.wasGameNumber] || null
+    return { ...ps, book }
+  })
   const instantSale = shift.packStates.reduce((sum, ps) => sum + (ps.computedAmount || 0), 0)
     + shift.bookSales.reduce((sum, b) => sum + b.amount, 0)
   out.reconciliation = shiftReconciliation(shift, instantSale)
@@ -484,7 +503,7 @@ router.post('/:id/commit', verifyAccessToken, requirePermission('shift.commit'),
 
       // Units, amount and labels for this bin's slice — shared with the
       // replay check (prisma/replay_commit_math.js) so both run the same code.
-      const { effectiveStart, correctStart, correctUnits, correctAmount, book, scannedBook } =
+      const { effectiveStart, correctStart, correctUnits, correctAmount, book, scannedBook, gameNumber } =
         await commitLine(tx, { shift, ps, registered })
 
       if (
@@ -509,6 +528,7 @@ router.post('/:id/commit', verifyAccessToken, requirePermission('shift.commit'),
         ticketValue: book ? book.price : ps.pack.ticketValue,
         packSize: book && scannedBook && !isDummy(scannedBook, registered) ? scannedBook.bookSize : ps.pack.packSize,
         gameName: ps.pack.gameName,
+        gameNumber,
       }
       const sale = await tx.packSale.upsert({
         where: { packId_shiftId: { packId: ps.packId, shiftId } },
