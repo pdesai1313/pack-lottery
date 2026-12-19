@@ -235,12 +235,12 @@ function CreateShiftLoader({ onClose, openShifts }) {
 
 // ─── Shift Card ───────────────────────────────────────────────────────────────
 
-// Actual COH vs expected, from the shift's reconciliation. Hidden until
-// Actual COH is entered; within a cent counts as balanced.
-function OverShortBadge({ value }) {
-  if (value == null) return <div className="w-[92px] flex-shrink-0 hidden sm:block" />
-  const balanced = Math.abs(value) < 0.01
-  const over = value > 0
+// Short/over as calculated by the server (lib/reconcile.js) — the same
+// figure as the shift page's Overall Total. Hidden until Actual COH is entered.
+function OverShortBadge({ value, status }) {
+  if (!status) return <div className="w-[92px] flex-shrink-0 hidden sm:block" />
+  const balanced = status === 'BALANCED'
+  const over = status === 'OVER'
   const cls = balanced ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
     : over ? 'bg-amber-50 text-amber-800 border-amber-200'
     : 'bg-rose-50 text-rose-700 border-rose-200'
@@ -301,7 +301,7 @@ function ShiftCard({ s, user, isAdmin, canCommit, onScan, onCommit, onView, onRe
         )}
 
         {/* Short / over — same figure as the scan page's Overall Total */}
-        <OverShortBadge value={s.overShort} />
+        <OverShortBadge value={s.overShort} status={s.overShortStatus} />
 
         {/* Actions */}
         <div className="flex items-center gap-1.5 flex-shrink-0">

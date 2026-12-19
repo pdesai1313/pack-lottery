@@ -325,7 +325,6 @@ function OutstandingBooks({ shiftId, bookSales, isClosed }) {
 function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales, onCommit, canCommit }) {
   const qc = useQueryClient()
   const bookTotal   = bookSales.reduce((s, b) => s + b.amount, 0)
-  const instantSale = scannedSale + bookTotal
   const [fields, setFields] = useState({
     onlineSale:       shift.onlineSale       ?? '',
     onlineCash:       shift.onlineCash       ?? '',
@@ -348,23 +347,19 @@ function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales,
   }
   function setField(name) { return (e) => setFields((p) => ({ ...p, [name]: e.target.value })) }
 
-  const onlineSaleNum  = toNum(fields.onlineSale)  ?? 0
-  const onlineCashNum  = toNum(fields.onlineCash)   ?? 0
-  const instantCashNum = toNum(fields.instantCash)  ?? 0
-  const actualCOHNum   = toNum(fields.actualCashOnHand)
+  // Totals and short/over come from the server (lib/reconcile.js) — the same
+  // figures the Shifts list shows. They refresh after a field is saved (on
+  // blur), so while an edit is unsaved the panel says it's updating.
+  const r = shift.reconciliation || {}
+  const instantSale = r.instantSale ?? scannedSale + bookTotal
+  const { totalSale, totalCash, expectedCOH, overShort: overallTotal } = r
+  const unsaved = ['onlineSale', 'onlineCash', 'instantCash', 'actualCashOnHand']
+    .some((k) => toNum(fields[k]) !== (shift[k] ?? null))
+  const updating = !isClosed && (unsaved || saveMutation.isPending)
 
-  const totalSale    = onlineSaleNum + instantSale
-  const totalCash    = onlineCashNum + instantCashNum
-  const expectedCOH  = totalSale - totalCash
-  const overallTotal = actualCOHNum != null ? actualCOHNum - expectedCOH : null
-
-  const overallIsGood   = overallTotal != null && Math.abs(overallTotal) < 0.01
-  const overallIsOver   = overallTotal != null && overallTotal > 0.01
-  const overallIsUnder  = overallTotal != null && overallTotal < -0.01
-
-  const overall = overallIsGood  ? { card: 'border-emerald-200 bg-emerald-50/70', pill: 'bg-emerald-600 text-white', value: 'text-emerald-700', label: 'BALANCED' }
-    : overallIsOver              ? { card: 'border-amber-200 bg-amber-50/80',     pill: 'bg-amber-500 text-white',   value: 'text-amber-800',   label: 'OVER' }
-    : overallIsUnder             ? { card: 'border-rose-200 bg-rose-50/80',       pill: 'bg-rose-600 text-white',    value: 'text-rose-700',    label: 'SHORT' }
+  const overall = r.status === 'BALANCED' ? { card: 'border-emerald-200 bg-emerald-50/70', pill: 'bg-emerald-600 text-white', value: 'text-emerald-700', label: 'BALANCED' }
+    : r.status === 'OVER'                 ? { card: 'border-amber-200 bg-amber-50/80',     pill: 'bg-amber-500 text-white',   value: 'text-amber-800',   label: 'OVER' }
+    : r.status === 'SHORT'                ? { card: 'border-rose-200 bg-rose-50/80',       pill: 'bg-rose-600 text-white',    value: 'text-rose-700',    label: 'SHORT' }
     : { card: 'border-slate-200 bg-slate-50', pill: 'bg-slate-200 text-slate-700', value: 'text-slate-400', label: 'PENDING' }
 
   return (
@@ -439,7 +434,9 @@ function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales,
         <div className={`rounded-2xl p-4 border-2 tabular-nums ${overall.card}`}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Overall Total</p>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                Overall Total {updating && <span className="normal-case tracking-normal font-semibold text-slate-400">· updating…</span>}
+              </p>
               <p className={`text-2xl font-extrabold tabular-nums mt-0.5 ${overall.value}`}>
                 {overallTotal != null
                   ? (overallTotal > 0 ? `+${fmt(overallTotal)}` : fmt(overallTotal))

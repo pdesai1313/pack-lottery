@@ -5,6 +5,7 @@ const { stringify } = require('csv-stringify/sync')
 const { verifyAccessToken, requireRole, requirePermission } = require('../middleware/auth')
 const { computeDelta, resolveStartTicket, getEffectiveStartTicket, parseFlags, serializeFlags, isErrorFlag, FLAGS } = require('../lib/delta')
 const { audit } = require('../lib/audit')
+const { shiftReconciliation } = require('../lib/reconcile')
 const { lookupGame, rememberManual, normaliseGameNumber, isDummy, parseTicketBarcode } = require('../lib/games')
 const { settlementsFor, keyOf } = require('../lib/settlements')
 const { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine, syncDuplicateFlags } = require('../lib/bookAware')
@@ -67,14 +68,10 @@ router.get('/', verifyAccessToken, requirePermission('shifts'), async (req, res)
     const totalUnits = s.status === 'CLOSED'
       ? packSales.reduce((sum, ps) => sum + (ps.unitsSold || 0), 0)
       : packStates.reduce((sum, ps) => sum + (ps.computedUnits || 0), 0)
-    // Short/over exactly as the scan page's Reconciliation panel shows it
-    // ("Overall Total"): Actual COH − (Online Sale + Instant Sale − Online
-    // Cash − Instant Cash), using the values as entered and the scanned pack
-    // amounts. Null until Actual COH is entered.
+    // Same figure the shift's scan page shows (lib/reconcile.js).
     const scanned = packStates.reduce((sum, ps) => sum + (ps.computedAmount || 0), 0)
-    const overShort = s.actualCashOnHand == null ? null
-      : Math.round((s.actualCashOnHand - ((s.onlineSale || 0) + scanned + bookAmount - (s.onlineCash || 0) - (s.instantCash || 0))) * 100) / 100
-    return { ...rest, totalAmount, totalUnits, overShort }
+    const { overShort, status: overShortStatus } = shiftReconciliation(s, scanned + bookAmount)
+    return { ...rest, totalAmount, totalUnits, overShort, overShortStatus }
   }))
 })
 
@@ -192,6 +189,9 @@ router.get('/:id/packstates', verifyAccessToken, requirePermission('shifts'), as
     ...ps,
     settlement: scanned[i] ? settled[keyOf(scanned[i].gameNumber, scanned[i].bookNumber)] || null : null,
   }))
+  const instantSale = shift.packStates.reduce((sum, ps) => sum + (ps.computedAmount || 0), 0)
+    + shift.bookSales.reduce((sum, b) => sum + b.amount, 0)
+  out.reconciliation = shiftReconciliation(shift, instantSale)
   res.json(out)
 })
 
