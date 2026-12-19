@@ -8,10 +8,10 @@ describe('effectivePermissions', () => {
     for (const k of [...GRANTABLE_KEYS, ...adminOnly]) expect(p).toContain(k)
   })
 
-  test('role defaults reproduce the access each role had before', () => {
+  test('role defaults: reviewers as before; operators can scan and create shifts', () => {
     expect(effectivePermissions({ role: 'REVIEWER', permissions: null }).sort()).toEqual(
       ['commission', 'reports.activated', 'reports.sales', 'reports.settlement', 'shift.commit', 'shift.create', 'shifts'])
-    expect(effectivePermissions({ role: 'OPERATOR', permissions: null })).toEqual(['shifts'])
+    expect(effectivePermissions({ role: 'OPERATOR', permissions: null })).toEqual(['shifts', 'shift.create'])
   })
 
   test('a per-user selection replaces the role defaults', () => {
@@ -26,6 +26,6 @@ describe('effectivePermissions', () => {
   })
 
   test('corrupt stored value falls back to role defaults', () => {
-    expect(effectivePermissions({ role: 'OPERATOR', permissions: 'not json' })).toEqual(['shifts'])
+    expect(effectivePermissions({ role: 'OPERATOR', permissions: 'not json' })).toEqual(['shifts', 'shift.create'])
   })
 })

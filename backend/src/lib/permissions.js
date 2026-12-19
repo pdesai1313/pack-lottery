@@ -31,7 +31,7 @@ const ADMIN_ONLY = [
 
 const ROLE_DEFAULTS = {
   REVIEWER: ['shifts', 'shift.create', 'shift.commit', 'reports.sales', 'reports.activated', 'reports.settlement', 'commission'],
-  OPERATOR: ['shifts'],
+  OPERATOR: ['shifts', 'shift.create'], // create added 2026-12-18 at the user's request
 }
 
 function parseStored(raw) {
