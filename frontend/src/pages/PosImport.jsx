@@ -227,7 +227,7 @@ function DeleteModal({ entry, onClose }) {
 export default function PosImport() {
   const qc = useQueryClient()
 
-  const [period, setPeriod] = useState('month')
+  const [period, setPeriod] = useState('week')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [page, setPage] = useState(1)

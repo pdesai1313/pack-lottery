@@ -471,7 +471,7 @@ function ReturnSlip({ date, sheet }) {
 export default function Newspapers() {
   const qc = useQueryClient()
   const [date, setDate] = useState(localToday)
-  const [period, setPeriod] = useState('day')
+  const [period, setPeriod] = useState('week')
   const [sheet, setSheet] = useState(null)      // { date, mode, saved, lines }
   const [saveState, setSaveState] = useState({ status: 'idle', at: null, error: '' })
   const [showSchedule, setShowSchedule] = useState(false)

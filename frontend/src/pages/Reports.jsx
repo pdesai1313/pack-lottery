@@ -356,7 +356,7 @@ const DAY_FILTERS = [
 ]
 
 export default function Reports() {
-  const [period, setPeriod] = useState('month')
+  const [period, setPeriod] = useState('week')
   // Tab lives in the URL (/reports?tab=activated) so it survives reloads and links.
   const [params, setParams] = useSearchParams()
   const { can } = useAuth()

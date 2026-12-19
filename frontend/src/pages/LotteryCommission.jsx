@@ -71,7 +71,7 @@ export default function LotteryCommission() {
 
   const [period, setPeriod] = useState({
     mode: 'recent',
-    weeks: 12,
+    weeks: 1,
     month: months[0].value,
     pickedWeek: '',
     customStart: addDays(latestWeekEnding(), -7 * 7),
