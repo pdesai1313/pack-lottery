@@ -382,7 +382,7 @@ export default function Shifts() {
   const [staff, setStaff] = useState('all')
   const [variance, setVariance] = useState('all')
   const [search, setSearch] = useState('')
-  const [groupByDate, setGroupByDate] = useState(false)
+  const [groupByDate, setGroupByDate] = useState(true)
 
   // Only the selected period is fetched (plus open shifts). Custom waits for
   // both dates; "All" fetches everything.
