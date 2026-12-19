@@ -314,6 +314,27 @@ router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole('ADMIN'), 
   res.json({ ...updated, flags: parseFlags(updated.flags) })
 })
 
+// ── Rename ────────────────────────────────────────────────────────────────────
+// The name is only a label (ordering uses date + creation time), so it can be
+// changed while the shift is open. Committed shifts keep their name so Reports
+// stay stable — reopen first to rename.
+
+router.put('/:id/name', verifyAccessToken, requirePermission('shift.create'), async (req, res) => {
+  const shiftId = parseInt(req.params.id, 10)
+  const result = z.object({ shiftName: z.string().trim().min(1, 'Name is required').max(100) }).safeParse(req.body)
+  if (!result.success) return res.status(400).json({ error: result.error.issues[0].message })
+
+  const shift = await prisma.shift.findUnique({ where: { id: shiftId } })
+  if (!shift) return res.status(404).json({ error: 'Shift not found' })
+  if (shift.status === 'CLOSED') return res.status(409).json({ error: 'This shift is committed — reopen it before renaming' })
+
+  const name = result.data.shiftName
+  if (name === shift.shiftTag) return res.json({ id: shift.id, shiftTag: shift.shiftTag })
+  const updated = await prisma.shift.update({ where: { id: shiftId }, data: { shiftTag: name } })
+  await audit(prisma, req.user.id, 'UPDATE', 'SHIFT', shiftId, `Renamed shift ${shift.date}: ${shift.shiftTag} → ${name}`)
+  res.json({ id: updated.id, shiftTag: updated.shiftTag })
+})
+
 // ── Reconciliation (draft save) ───────────────────────────────────────────────
 
 router.put('/:id/reconciliation', verifyAccessToken, requirePermission('shifts'), async (req, res) => {

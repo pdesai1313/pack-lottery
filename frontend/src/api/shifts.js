@@ -24,6 +24,8 @@ export const exportCsv = async (shiftId, filename) => {
   a.click()
   URL.revokeObjectURL(url)
 }
+export const renameShift = (shiftId, shiftName) =>
+  api.put(`/shifts/${shiftId}/name`, { shiftName }).then((r) => r.data)
 export const deleteShift = (shiftId) => api.delete(`/shifts/${shiftId}`).then((r) => r.data)
 export const reopenShift = (shiftId, newDate) =>
   api.post(`/shifts/${shiftId}/reopen`, newDate ? { newDate } : {}).then((r) => r.data)

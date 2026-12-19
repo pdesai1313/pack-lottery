@@ -2,7 +2,7 @@ import { useRef, useState, useEffect } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Pencil, Download, ArrowLeft } from 'lucide-react'
-import { getShifts, getShiftPackStates, commitShift, exportCsv, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale, lookupGame } from '../api/shifts'
+import { getShifts, getShiftPackStates, commitShift, exportCsv, renameShift, scanTicket, setStartTicket, updateReconciliation, addBookSale, removeBookSale, lookupGame } from '../api/shifts'
 import { getDummies } from '../api/settings_dummies'
 import useSettlementSync from '../hooks/useSettlementSync'
 import { isError } from '../components/FlagBadge'
@@ -466,6 +466,66 @@ function ReconciliationPanel({ shift, shiftId, isClosed, scannedSale, bookSales,
   )
 }
 
+// ── Shift name (editable while open) ──────────────────────────────────────────
+// The name is just a label, so it can be fixed while the shift is open (by
+// anyone who can create shifts). Committed shifts must be reopened first.
+
+function ShiftNameEditor({ shift, shiftId, canEdit }) {
+  const qc = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
+  const mutation = useMutation({
+    mutationFn: (n) => renameShift(shiftId, n),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['shifts'] }); setEditing(false); setError('') },
+    onError: (e) => setError(e.response?.data?.error || 'Could not rename'),
+  })
+  const start = () => { setName(shift.shiftTag); setError(''); setEditing(true) }
+  const save = () => {
+    const n = name.trim()
+    if (!n) return setError('Name is required')
+    if (n === shift.shiftTag) return setEditing(false)
+    mutation.mutate(n)
+  }
+
+  if (!editing) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <ShiftNameBadge tag={shift.shiftTag} className="px-2.5 py-0.5 text-xs" />
+        {canEdit && (
+          <button onClick={start} title="Rename shift" aria-label="Rename shift"
+            className="p-1 rounded-md text-slate-300 hover:text-blue-600 hover:bg-blue-50 transition-colors">
+            <Pencil size={12} strokeWidth={2.5} />
+          </button>
+        )}
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 flex-wrap">
+      <input
+        autoFocus
+        value={name}
+        maxLength={100}
+        onChange={(e) => { setName(e.target.value); setError('') }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); save() }
+          if (e.key === 'Escape') setEditing(false)
+        }}
+        placeholder="Shift name"
+        className="w-52 px-2.5 py-1 rounded-lg border border-blue-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/20"
+      />
+      <button onClick={save} disabled={mutation.isPending}
+        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold disabled:opacity-50">
+        {mutation.isPending ? 'Saving…' : 'Save'}
+      </button>
+      <button onClick={() => setEditing(false)} disabled={mutation.isPending}
+        className="px-2 py-1 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-800">Cancel</button>
+      {error && <span className="text-rose-600 text-xs font-semibold">{error}</span>}
+    </span>
+  )
+}
+
 // ── Commit dialog ─────────────────────────────────────────────────────────────
 // Final review before locking the shift: totals, anything blocking the commit,
 // and a note for every flagged pack (required for errors, optional for
@@ -801,7 +861,7 @@ export default function LiveScan() {
           </div>
           <div className="flex items-center gap-2 text-sm text-slate-500 font-semibold">
             <span className="tabular-nums">{shift.date}</span>
-            <ShiftNameBadge tag={shift.shiftTag} className="px-2.5 py-0.5 text-xs" />
+            <ShiftNameEditor shift={shift} shiftId={shiftId} canEdit={!isClosed && can('shift.create')} />
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
