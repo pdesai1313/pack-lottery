@@ -51,7 +51,9 @@ function initialTicket(packSize) {
  * is higher than start (new book starts at packSize-1). In that case:
  * units = startTicket + packSize - endTicket.
  */
-function computeDelta({ rawInput, startTicket, packSize, ticketValue, toleranceTickets, existingEndTickets = [], book = null }) {
+// WARNING_DUPLICATE_SCAN is not set here — it depends on the other bins in
+// the shift, so syncDuplicateFlags (lib/bookAware.js) owns it.
+function computeDelta({ rawInput, startTicket, packSize, ticketValue, toleranceTickets, book = null }) {
   const flags = []
   const { ticketNumber, rawBarcode } = extractTicketNumber(rawInput)
 
@@ -96,10 +98,6 @@ function computeDelta({ rawInput, startTicket, packSize, ticketValue, toleranceT
     endTicket <= toleranceTickets
   ) {
     flags.push(FLAGS.WARNING_SMALL_MISMATCH)
-  }
-
-  if (existingEndTickets.includes(endTicket)) {
-    flags.push(FLAGS.WARNING_DUPLICATE_SCAN)
   }
 
   return { endTicket, computedUnits, computedAmount, flags, rawBarcode }

@@ -7,7 +7,7 @@ const TIPS = {
   ERROR_NON_NUMERIC_TICKET: 'The scan or typed entry is not a ticket number',
   MISSING_START:            'No start ticket for this bin — units can’t be calculated until an admin sets one',
   WARNING_SMALL_MISMATCH:   'End ticket is at or near 0 — this book is almost sold out',
-  WARNING_DUPLICATE_SCAN:   'Another bin in this shift has the same end ticket number — make sure the right bin was scanned',
+  WARNING_DUPLICATE_SCAN:   'The same book was scanned into another bin in this shift — rescan the bin that’s wrong',
   WARNING_NEW_BOOK:         'A new book was opened in this bin during the shift',
   WARNING_CHAIN_DRIFT:      'At commit, the start ticket was corrected to the previous shift’s end ticket',
   OPEN:                     'Shift is currently in progress',

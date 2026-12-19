@@ -148,4 +148,31 @@ async function commitLine(db, { shift, ps, registered }) {
   return { effectiveStart, correctStart, correctUnits, correctAmount, book, scannedBook }
 }
 
-module.exports = { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine }
+// Duplicate scan = the same physical book (game + book number from the
+// barcode) scanned into more than one bin of a shift. Both bins are flagged,
+// and the flag clears as soon as either is rescanned. Typed numbers and
+// empty-bin dummy cards never count. Two bins merely ending on the same
+// ticket number is normal and is not a duplicate.
+async function syncDuplicateFlags(db, shiftId, registered) {
+  const states = await db.packState.findMany({
+    where: { shiftId },
+    select: { id: true, rawBarcode: true, flags: true },
+  })
+  const keyFor = (s) => {
+    const bc = parseTicketBarcode(s.rawBarcode)
+    return bc && !isDummy(bc, registered) ? bookKey(bc) : null
+  }
+  const counts = {}
+  for (const s of states) { const k = keyFor(s); if (k) counts[k] = (counts[k] || 0) + 1 }
+  for (const s of states) {
+    const k = keyFor(s)
+    const want = !!k && counts[k] > 1
+    const flags = JSON.parse(s.flags || '[]')
+    const has = flags.includes('WARNING_DUPLICATE_SCAN')
+    if (want === has) continue
+    const next = want ? [...flags, 'WARNING_DUPLICATE_SCAN'] : flags.filter((f) => f !== 'WARNING_DUPLICATE_SCAN')
+    await db.packState.update({ where: { id: s.id }, data: { flags: JSON.stringify(next) } })
+  }
+}
+
+module.exports = { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine, syncDuplicateFlags }

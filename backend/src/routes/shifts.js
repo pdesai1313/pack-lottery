@@ -7,7 +7,7 @@ const { computeDelta, resolveStartTicket, getEffectiveStartTicket, parseFlags, s
 const { audit } = require('../lib/audit')
 const { lookupGame, rememberManual, normaliseGameNumber, isDummy, parseTicketBarcode } = require('../lib/games')
 const { settlementsFor, keyOf } = require('../lib/settlements')
-const { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine } = require('../lib/bookAware')
+const { bookUnits, previousBarcode, registeredDummies, freezePackSales, commitLine, syncDuplicateFlags } = require('../lib/bookAware')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -192,14 +192,9 @@ router.post('/:id/packs/:packId/scan', verifyAccessToken, requirePermission('shi
   if (!pack) return res.status(404).json({ error: 'Pack not found' })
   if (!packState) return res.status(404).json({ error: 'PackState not found' })
 
-  const otherStates = await prisma.packState.findMany({
-    where: { shiftId, packId: { not: packId }, endTicket: { not: null } },
-    select: { endTicket: true },
-  })
-  const existingEndTickets = otherStates.map((s) => s.endTicket)
-
   // If the scanned book differs from the bin's previous one, count from the
   // books themselves (lib/bookAware.js); otherwise today's math is unchanged.
+  const registered = await registeredDummies(prisma)
   const cur = parseTicketBarcode(result.data.scannedTicket)
   const book = cur ? bookUnits({
     start: packState.startTicket,
@@ -207,7 +202,7 @@ router.post('/:id/packs/:packId/scan', verifyAccessToken, requirePermission('shi
     prev: await previousBarcode(prisma, { packId, shift, start: packState.startTicket }),
     cur,
     binPrice: pack.ticketValue,
-    registered: await registeredDummies(prisma),
+    registered,
   }) : null
 
   const { endTicket, computedUnits, computedAmount, flags, rawBarcode } = computeDelta({
@@ -216,16 +211,17 @@ router.post('/:id/packs/:packId/scan', verifyAccessToken, requirePermission('shi
     packSize: pack.packSize,
     ticketValue: pack.ticketValue,
     toleranceTickets: settings.toleranceTickets,
-    existingEndTickets,
     book,
   })
 
-  const updated = await prisma.packState.update({
+  await prisma.packState.update({
     where: { id: packState.id },
     data: { endTicket, computedUnits, computedAmount, flags: serializeFlags(flags), rawBarcode },
   })
+  await syncDuplicateFlags(prisma, shiftId, registered)
 
-  res.json({ packState: { ...updated, flags } })
+  const updated = await prisma.packState.findUnique({ where: { id: packState.id } })
+  res.json({ packState: { ...updated, flags: parseFlags(updated.flags) } })
 })
 
 // ── Set start ticket manually ─────────────────────────────────────────────────
@@ -267,13 +263,14 @@ router.put('/:id/packs/:packId/start', verifyAccessToken, requireRole('ADMIN'), 
       packSize: pack.packSize,
       ticketValue: pack.ticketValue,
       toleranceTickets: settings.toleranceTickets,
-      existingEndTickets: [],
       book,
     })
     updateData = { ...updateData, computedUnits, computedAmount, flags: serializeFlags(flags) }
   }
 
-  const updated = await prisma.packState.update({ where: { id: packState.id }, data: updateData })
+  await prisma.packState.update({ where: { id: packState.id }, data: updateData })
+  if (updateData.flags) await syncDuplicateFlags(prisma, shiftId, await registeredDummies(prisma))
+  const updated = await prisma.packState.findUnique({ where: { id: packState.id } })
   if (packState.startTicket !== updated.startTicket) {
     await audit(prisma, req.user.id, 'UPDATE', 'SHIFT', shiftId,
       `Start ticket ${pack.packId}: ${packState.startTicket ?? '—'} → ${updated.startTicket} on shift ${shift.date} — ${shift.shiftTag}`)
@@ -392,6 +389,11 @@ router.post('/:id/commit', verifyAccessToken, requirePermission('shift.commit'),
   })
   const result = commitSchema.safeParse(req.body)
   if (!result.success) return res.status(400).json({ error: result.error.flatten() })
+
+  // Clear any duplicate-scan flags left from the old ticket-number rule
+  // before they're copied into history. Warning only — never blocks a commit.
+  const pre = await prisma.shift.findUnique({ where: { id: shiftId }, select: { status: true } })
+  if (pre?.status === 'OPEN') await syncDuplicateFlags(prisma, shiftId, await registeredDummies(prisma))
 
   const shift = await prisma.shift.findUnique({
     where: { id: shiftId },

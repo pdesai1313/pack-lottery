@@ -60,7 +60,7 @@ async function main() {
         const d = computeDelta({
           rawInput: ps.rawBarcode || String(ps.endTicket), startTicket: ps.startTicket,
           packSize: ps.pack.packSize, ticketValue: ps.pack.ticketValue,
-          toleranceTickets: settings?.toleranceTickets ?? 2, existingEndTickets: [], book,
+          toleranceTickets: settings?.toleranceTickets ?? 2, book,
         })
         if (d.computedUnits !== ps.computedUnits || money(d.computedAmount) !== money(ps.computedAmount)) {
           liveDiffs.push(`${ps.pack.packId} ${shift.date} "${shift.shiftTag}": scan ${ps.startTicket}→${ps.endTicket} stored u${ps.computedUnits} $${money(ps.computedAmount)} → replay u${d.computedUnits} $${money(d.computedAmount)}${book ? ' [book-aware]' : ''}`)
