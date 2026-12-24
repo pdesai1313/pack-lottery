@@ -456,6 +456,64 @@ async function fetchSettledPacks(session, weekEndDate) {
   }))
 }
 
+// GET /rs/instant/inventory/detail — the portal's Inventory Detail page: a
+// snapshot of every book currently at the store, one row per book with its
+// CURRENT status. Response (verified 2026-12-24):
+//   { count, rows: [{ gameConfig: { gameNumber, name, pricePoint, ticketsPerPack },
+//                     packNumber, statusDate, daysInStatus,
+//                     packStatus: { label } }] }
+// Labels seen: ISSUED-NOTACTIVE (delivered, not activated), ACTIVATED
+// (statusDate = activation day), INVOICED (activated and billed; statusDate =
+// invoice day). Books leave the list some time after invoicing, so callers
+// must store what they see. packStatusId=0 = all statuses.
+const INVENTORY_URL = `${BASE}/rs/instant/inventory/detail`
+const INVENTORY_PAGE_SIZE = 100
+
+async function fetchInventoryPage(session, page) {
+  const q = new URLSearchParams({
+    chainId: '0', locationId: String(session.locationId), search: '', packStatusId: '0',
+    orderBy: 'statusDate', sort: 'desc', page: String(page), pageSize: String(INVENTORY_PAGE_SIZE),
+  })
+  const res = await portalGet(session, `${INVENTORY_URL}?${q}`, 'instant.inventoryDetail', `${BASE}/app/instant/inventory-detail`)
+  const text = await res.text()
+  if (looksBlocked(text)) {
+    throw new LotteryError(`The lottery portal blocked the inventory request (HTTP ${res.status}, bot protection).`, 502, text.slice(0, 200))
+  }
+  let body
+  try { body = JSON.parse(text) } catch {
+    throw new LotteryError(`Inventory: portal returned a non-JSON response (HTTP ${res.status})`, 502, text.slice(0, 200))
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new LotteryError(body?.httpResponse?.description || `Lottery session rejected (HTTP ${res.status})`, 401)
+  }
+  if (!res.ok) throw new LotteryError(body?.httpResponse?.description || `Inventory request failed (HTTP ${res.status})`, 502)
+  return { count: Number(body.count) || 0, rows: Array.isArray(body.rows) ? body.rows : [] }
+}
+
+// Every book in the store's portal inventory, all pages.
+async function fetchInventory(session) {
+  const all = []
+  let count = 0
+  for (let page = 0; page < 40; page++) {
+    const r = await fetchInventoryPage(session, page)
+    count = r.count
+    all.push(...r.rows)
+    if (r.rows.length < INVENTORY_PAGE_SIZE || all.length >= count) break
+  }
+  if (all.length < count) {
+    throw new LotteryError(`Inventory: portal reported ${count} books but only ${all.length} came back`, 502)
+  }
+  return all
+    .filter((r) => r?.gameConfig?.gameNumber != null && r.packNumber != null)
+    .map((r) => ({
+      gameNumber: String(Math.trunc(Number(r.gameConfig.gameNumber))).padStart(3, '0'),
+      packNumber: String(Math.trunc(Number(r.packNumber))).padStart(7, '0'),
+      gameName: String(r.gameConfig.name || '').trim(),
+      status: String(r.packStatus?.label || '').trim().toUpperCase(),
+      statusDate: String(r.statusDate || '').slice(0, 10),
+    }))
+}
+
 // Unauthenticated reachability probe. A deliberately invalid login should
 // come back as the portal's own JSON rejection; an HTML page instead means a
 // bot-protection layer intercepted the request before it reached the
@@ -544,6 +602,7 @@ async function diagnose(prisma) {
 
 module.exports = {
   fetchSettledPacks,
+  fetchInventory,
   fetchInstantGames,
   parseGameList,
   login,

@@ -1,8 +1,9 @@
 import { Fragment, useState, useEffect, useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronRight, ArrowDownUp, Search, AlertTriangle, BookOpen, CheckCircle2 } from 'lucide-react'
+import { ChevronRight, ArrowDownUp, Search, AlertTriangle, BookOpen, CheckCircle2, Clock, RefreshCw, XCircle } from 'lucide-react'
 import { getReport } from '../api/reports'
+import { syncPortalInventory } from '../api/settlements'
 import BankDeposits from '../components/BankDeposits'
 import InstantSettlement from '../components/InstantSettlement'
 import useSettlementSync from '../hooks/useSettlementSync'
@@ -188,17 +189,170 @@ const Badge = ({ cls, children }) => (
 // check compares the book's own price/size (from its barcode) with the bin's
 // setup — information only; shift math always uses the bin's setup.
 
-function ActivatedBooks({ rows }) {
+// Portal check: each activated book is looked up in the lottery portal's
+// inventory (stored on every check, matched on game + book number). The
+// server decides the state; see backend lib/portalInventory.js.
+const mmdd = (d) => (d ? d.slice(5).replace('-', '/') : '')
+const daysOffText = (n) => (!n ? '' : `${Math.abs(n)} day${Math.abs(n) !== 1 ? 's' : ''} ${n < 0 ? 'earlier' : 'later'}`)
+const NEEDS_LOOK = new Set(['not_activated', 'missing'])
+
+function PortalCell({ p, graceDays }) {
+  if (!p) return <span className="text-xs font-bold text-slate-300" title="The portal hasn't been checked yet">—</span>
+  const pill = (cls, Icon, label, title) => (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${cls}`} title={title}>
+      {Icon && <Icon size={11} strokeWidth={2.5} />}{label}
+    </span>
+  )
+  const sub = (text, cls = 'text-slate-500') => text && <p className={`text-[10px] font-semibold mt-0.5 ${cls}`}>{text}</p>
+  if (p.state === 'confirmed') {
+    const when = p.portalDate
+      ? `Activated ${mmdd(p.portalDate)}${p.daysOff ? ` · ${daysOffText(p.daysOff)}` : ''}`
+      : p.settled ? 'Settled' : p.status === 'INVOICED' ? 'Invoiced' : ''
+    return (
+      <div>
+        {pill('bg-emerald-100 text-emerald-800 border-emerald-200', CheckCircle2, 'In portal', 'The lottery portal shows this book as activated at this store')}
+        {sub(when, p.daysOff ? 'text-amber-700' : 'text-slate-500')}
+      </div>
+    )
+  }
+  if (p.state === 'likely') {
+    return (
+      <div>
+        {pill('bg-emerald-50 text-emerald-800 border-emerald-200', CheckCircle2, `Likely book ${p.bookNumber}`,
+          'No book number was recorded for this sale. The portal activated this book of the same game around the same day, and no other entry here claims it.')}
+        {sub(`Activated ${mmdd(p.portalDate)}${p.daysOff ? ` · ${daysOffText(p.daysOff)}` : ''}`)}
+      </div>
+    )
+  }
+  if (p.state === 'waiting') {
+    return (
+      <div>
+        {pill('bg-slate-100 text-slate-600 border-slate-200', Clock, 'Waiting for portal',
+          `The portal can take a few days to show an activation. This turns red if it still isn't there ${graceDays} days after the shift.`)}
+        {sub(p.status === 'ISSUED-NOTACTIVE' ? 'Portal: delivered, not activated yet' : '')}
+      </div>
+    )
+  }
+  if (p.state === 'not_activated') {
+    return (
+      <div>
+        {pill('bg-rose-100 text-rose-700 border-rose-200', XCircle, 'Not activated',
+          'The portal lists this book as delivered but NOT activated. Tickets from an unactivated book can’t be paid out — activate it at the terminal.')}
+        {sub(`Portal: ${p.status?.toLowerCase().replace('issued-notactive', 'delivered, not activated') || '—'}`, 'text-rose-600')}
+      </div>
+    )
+  }
+  if (p.state === 'missing') {
+    return (
+      <div>
+        {pill('bg-rose-100 text-rose-700 border-rose-200', XCircle, 'Not in portal',
+          p.noBookNumber
+            ? 'No book number was recorded, and the portal shows no book of this game activated around this day.'
+            : 'The portal has never listed this book for this store. Check the scanned book number, and whether it was activated at the terminal.')}
+      </div>
+    )
+  }
+  return <span className="text-xs font-bold text-slate-300" title="Recorded without a game number, so it can't be checked">—</span>
+}
+
+function PortalBar({ rows, portal }) {
+  const qc = useQueryClient()
+  const { can } = useAuth()
+  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState('')
+  // Quiet check on open (throttled server-side); refresh only if it ran.
+  useEffect(() => {
+    let cancelled = false
+    syncPortalInventory(false)
+      .then((r) => { if (!cancelled && r && !r.skipped) qc.invalidateQueries({ queryKey: ['reports'] }) })
+      .catch(() => {}) // portal unavailable — show what was stored
+    return () => { cancelled = true }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const counts = rows.reduce((m, r) => { if (r.portal) m[r.portal.state] = (m[r.portal.state] || 0) + 1; return m }, {})
+  const ok = (counts.confirmed || 0) + (counts.likely || 0)
+  const bad = (counts.not_activated || 0) + (counts.missing || 0)
+  const check = () => {
+    setChecking(true); setError('')
+    syncPortalInventory(true)
+      .then(() => qc.invalidateQueries({ queryKey: ['reports'] }))
+      .catch((e) => setError(e.response?.data?.error || 'Couldn’t reach the lottery portal'))
+      .finally(() => setChecking(false))
+  }
+  const checkedAt = portal?.lastSyncAt
+    ? new Date(portal.lastSyncAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : null
+  return (
+    <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-2 border-b border-slate-100 bg-slate-50/60">
+      <div className="flex items-center gap-2 flex-wrap text-[11px] font-bold">
+        <span className="text-slate-500 uppercase tracking-wider font-extrabold">Lottery portal</span>
+        {!portal ? (
+          <span className="text-slate-500">Not checked yet</span>
+        ) : (
+          <>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 tabular-nums">{ok} confirmed</span>
+            {counts.waiting > 0 && <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 tabular-nums">{counts.waiting} waiting</span>}
+            {bad > 0 && <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 tabular-nums">{bad} need{bad === 1 ? 's' : ''} a look</span>}
+            {portal.portalOnly?.length > 0 && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 tabular-nums">{portal.portalOnly.length} only in portal</span>}
+          </>
+        )}
+      </div>
+      <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+        {error && <span className="text-rose-600 font-bold">{error}</span>}
+        {checkedAt && <span>Checked {checkedAt}</span>}
+        {can('reports.activated') && (
+          <button onClick={check} disabled={checking}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 font-extrabold hover:bg-slate-50 disabled:opacity-60">
+            <RefreshCw size={11} strokeWidth={2.5} className={checking ? 'animate-spin' : ''} /> {checking ? 'Checking…' : 'Check portal'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PortalOnly({ books }) {
+  if (!books?.length) return null
+  return (
+    <div className="border-t border-slate-200">
+      <div className="px-4 py-2.5 bg-amber-50/60">
+        <p className="text-xs font-extrabold text-amber-900">Activated in the portal, not in our scans ({books.length})</p>
+        <p className="text-[11px] font-semibold text-amber-800/80">
+          Usually a ticket number typed by hand instead of scanned, or a book activated but not yet put in a bin.
+        </p>
+      </div>
+      <table className="w-full text-sm">
+        <tbody>
+          {books.map((b) => (
+            <tr key={b.gameNumber + b.bookNumber} className="border-t border-slate-100">
+              <td className="px-3 py-2 text-xs font-extrabold text-slate-900 border-l-4 border-l-amber-400 w-40"><DayDate date={b.activatedDate} /></td>
+              <td className="px-3 py-2">
+                <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-extrabold tabular-nums">{b.gameNumber}</span>
+                <span className="ml-2 text-[11px] font-semibold text-slate-600">{b.gameName}</span>
+              </td>
+              <td className="px-3 py-2 text-xs font-bold text-slate-700 tabular-nums tracking-wide">{b.bookNumber}</td>
+              <td className="px-3 py-2 text-[11px] font-bold text-slate-500">{b.status === 'INVOICED' ? 'Invoiced' : 'Activated'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ActivatedBooks({ rows, portal }) {
+  const [onlyProblems, setOnlyProblems] = useState(false)
   const [onlyMismatch, setOnlyMismatch] = useState(false)
   const [settleFilter, setSettleFilter] = useState('all') // all | settled | open
   const [showAll, setShowAll] = useState(false)
   const [groupByDate, setGroupByDate] = useState(true)
   const settledCount = rows.filter((r) => r.settlement).length
   const mismatches = rows.filter((r) => r.matchesBin === false).length
+  const portalProblems = rows.filter((r) => NEEDS_LOOK.has(r.portal?.state)).length
   const soldWhole = rows.filter((r) => r.soldWhole).length
   const totalValue = rows.reduce((t, r) => t + r.bookValue, 0)
   const visible = rows
     .filter((r) => !onlyMismatch || r.matchesBin === false)
+    .filter((r) => !onlyProblems || NEEDS_LOOK.has(r.portal?.state))
     .filter((r) => settleFilter === 'all' || (settleFilter === 'settled' ? r.settlement : !r.settlement))
   const shown = showAll ? visible : visible.slice(0, 10)
   // Day headers summarise the whole day in the current filter, even when only
@@ -242,6 +396,18 @@ function ActivatedBooks({ rows }) {
             >
               Group by date
             </button>
+            {portalProblems > 0 && (
+              <button
+                onClick={() => setOnlyProblems((v) => !v)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-extrabold tabular-nums transition-colors ${
+                  onlyProblems ? 'bg-rose-600 border-rose-600 text-white' : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                }`}
+                title={onlyProblems ? 'Show all activated books' : 'Show only books the portal hasn’t confirmed'}
+              >
+                <XCircle size={12} strokeWidth={2.5} />
+                {portalProblems} not confirmed in portal{onlyProblems ? ' ✕' : ''}
+              </button>
+            )}
             {mismatches > 0 && (
               <button
                 onClick={() => setOnlyMismatch((v) => !v)}
@@ -257,6 +423,8 @@ function ActivatedBooks({ rows }) {
           </div>
         )}
       </div>
+
+      <PortalBar rows={rows} portal={portal} />
 
       {rows.length === 0 ? (
         <div className="px-6 py-10 text-center">
@@ -281,6 +449,7 @@ function ActivatedBooks({ rows }) {
                   <th className={`${th} text-right`}>Book size</th>
                   <th className={`${th} text-right`}>Book value</th>
                   <th className={`${th} text-left`}>Settlement</th>
+                  <th className={`${th} text-left`}>Portal</th>
                   <th className={`${th} text-left`}>Bin check</th>
                 </tr>
               </thead>
@@ -289,7 +458,7 @@ function ActivatedBooks({ rows }) {
                   <Fragment key={`${r.shiftId}-${r.bin || 'sold'}-${i}`}>
                   {groupByDate && (i === 0 || shown[i - 1].date !== r.date) && (
                     <tr className="bg-slate-50 border-b border-slate-200">
-                      <td colSpan={9} className="px-3 py-2 border-l-4 border-l-indigo-400">
+                      <td colSpan={10} className="px-3 py-2 border-l-4 border-l-indigo-400">
                         <div className="flex items-center justify-between gap-3">
                           <DayDate date={r.date} className="text-xs font-extrabold text-slate-900" />
                           <span className="text-[11px] font-bold text-slate-500 tabular-nums">
@@ -345,6 +514,7 @@ function ActivatedBooks({ rows }) {
                         <span className="text-xs font-bold text-slate-300" title="No book number recorded, so it can't be matched">—</span>
                       )}
                     </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap"><PortalCell p={r.portal} graceDays={portal?.graceDays} /></td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       {r.matchesBin === true ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
@@ -375,6 +545,7 @@ function ActivatedBooks({ rows }) {
           )}
         </>
       )}
+      <PortalOnly books={portal?.portalOnly} />
     </div>
   )
 }
@@ -631,7 +802,7 @@ export default function Reports() {
 
       {s && tab === 'activated' && (
         <>
-          <ActivatedBooks rows={data.activations || []} />
+          <ActivatedBooks rows={data.activations || []} portal={data.portal} />
           {isFetching && <p className="text-slate-400 text-xs mt-4">Refreshing…</p>}
         </>
       )}

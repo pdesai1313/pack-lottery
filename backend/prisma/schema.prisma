@@ -466,6 +466,25 @@ model SettledPack {
 }
 
 // Which report weeks have been fetched, including weeks with no settlements.
+// Books seen in the lottery portal's Inventory Detail (a current-status
+// snapshot), stored so a confirmation survives the book leaving the list.
+model PortalPack {
+  id            Int      @id @default(autoincrement())
+  gameNumber    String   @map("game_number")     // "541"
+  packNumber    String   @map("pack_number")     // "0050182", padded like the barcode
+  gameName      String   @map("game_name")
+  status        String                           // latest label: ISSUED-NOTACTIVE | ACTIVATED | INVOICED | …
+  statusDate    String   @map("status_date")     // date of the latest status
+  activatedDate String?  @map("activated_date")  // statusDate while it was ACTIVATED (kept once seen)
+  activated     Boolean  @default(false)         // ever seen ACTIVATED/INVOICED; never goes back
+  firstSeenAt   DateTime @default(now()) @map("first_seen_at")
+  lastSeenAt    DateTime @map("last_seen_at")
+
+  @@unique([gameNumber, packNumber])
+  @@index([activatedDate])
+  @@map("portal_packs")
+}
+
 model SettlementWeek {
   weekEnd   String   @id @map("week_end")
   count     Int

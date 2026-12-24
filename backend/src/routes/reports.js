@@ -6,6 +6,7 @@ const { gameNames } = require('../lib/currentBook')
 const { parseTicketBarcode, isDummy, bookKey } = require('../lib/barcode')
 const { lookupGame } = require('../lib/games')
 const { settlementsFor, keyOf } = require('../lib/settlements')
+const { checkActivations, storeToday, GRACE_DAYS } = require('../lib/portalInventory')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -294,6 +295,26 @@ router.get('/', verifyAccessToken, requirePermission('reports.sales', 'reports.a
     activations.sort((a, b) => (b.date.localeCompare(a.date)) || (b.shiftId - a.shiftId) || String(a.bin || '~').localeCompare(String(b.bin || '~')))
   }
 
+  // Portal activation check (stored portal inventory; see lib/portalInventory).
+  // Never blocks the report: any failure just leaves the check out.
+  let portal = null
+  try {
+    const last = await prisma.portalPack.aggregate({ _max: { lastSeenAt: true } })
+    if (last._max.lastSeenAt) {
+      const games = [...new Set(activations.map((a) => a.gameNumber).filter(Boolean))]
+      const portalPacks = await prisma.portalPack.findMany({
+        where: { OR: [{ gameNumber: { in: games } }, { activatedDate: { gte: from, lte: to } }] },
+      })
+      const keys = activations.filter((a) => a.gameNumber && a.bookNumber)
+      const settledKeys = new Set(Object.keys(await settlementsFor(prisma, keys)))
+      const { portalOnly } = checkActivations({ activations, portalPacks, settledKeys, range: { from, to }, today: storeToday() })
+      portal = { lastSyncAt: last._max.lastSeenAt, graceDays: GRACE_DAYS, portalOnly }
+    }
+  } catch (e) {
+    console.error('portal activation check failed:', e.message)
+    for (const a of activations) delete a.portal
+  }
+
   // ── By game ───────────────────────────────────────────────────────────────
   // Sales committed from 2026-12-19 carry the game actually sold and show its
   // real name; earlier sales keep their locked bin label (e.g. "$10 Pack").
@@ -338,6 +359,7 @@ router.get('/', verifyAccessToken, requirePermission('reports.sales', 'reports.a
     byDay,
     byGame,
     activations,
+    portal,
   })
 })
 

@@ -4,6 +4,7 @@ const { verifyAccessToken, requirePermission } = require('../middleware/auth')
 const { effectivePermissions } = require('../lib/permissions')
 const { syncSettlements, locateBooks } = require('../lib/settlements')
 const { LotteryError } = require('../lib/lottery')
+const { syncPortalInventory } = require('../lib/portalInventory')
 
 const router = express.Router()
 const prisma = new PrismaClient()
@@ -18,6 +19,23 @@ router.post('/sync', verifyAccessToken, async (req, res) => {
   }
   try {
     res.json(await syncSettlements(prisma, { force }))
+  } catch (e) {
+    if (e instanceof LotteryError) return res.status(502).json({ error: e.message })
+    throw e
+  }
+})
+
+// POST /api/settlements/inventory-sync — Activated Books calls this quietly
+// on load (throttled) to pick up the portal's current activation status;
+// { force: true } is its Check portal button.
+router.post('/inventory-sync', verifyAccessToken, async (req, res) => {
+  const force = req.body?.force === true
+  if (force) {
+    const me = await prisma.user.findUnique({ where: { id: req.user.id } })
+    if (!effectivePermissions(me).includes('reports.activated')) return res.status(403).json({ error: 'You don’t have access to check the portal' })
+  }
+  try {
+    res.json(await syncPortalInventory(prisma, { force }))
   } catch (e) {
     if (e instanceof LotteryError) return res.status(502).json({ error: e.message })
     throw e
